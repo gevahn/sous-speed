@@ -53,3 +53,30 @@ it.each([0, 1])(
     );
   },
 );
+
+it.each([
+  { display: 0, tag: 4, raw: 6000, ambiguous: false },
+  { display: 1, tag: 5, raw: 14000, ambiguous: false },
+  { display: 1, tag: 4, raw: 2200, ambiguous: true },
+])(
+  "forgets incompatible saved bath units for %o",
+  async ({ display, tag, raw, ambiguous }) => {
+    let forgotten = false;
+    const data = [...integer(raw), 16, tag, 24, 0];
+    const nano = new NanoClient(
+      async (cmd) =>
+        Uint8Array.from(
+          cmd === Cmd.Units ? integer(display) : [10, data.length, ...data],
+        ),
+      () => {
+        forgotten = true;
+      },
+    );
+    nano.bathScale = "F";
+    await nano.units();
+    await nano.readings();
+    expect(forgotten).toBe(true);
+    expect(nano.bathScale).toBeUndefined();
+    expect(nano.needsScale).toBe(ambiguous);
+  },
+);

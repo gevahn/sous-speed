@@ -39,7 +39,7 @@ test("physical transport shows a candidate water reading but locks writes until 
               }),
     };
     const device = Object.assign(new EventTarget(), {
-      id: "test",
+      id: sessionStorage.getItem("testNanoId") || "test",
       gatt: {
         connect: async () => ({ getPrimaryService: async () => service }),
       },
@@ -72,6 +72,25 @@ test("physical transport shows a candidate water reading but locks writes until 
   await expect(page.locator("#ns")).toHaveText("Online");
   await expect(page.locator("#scaleCard")).toBeHidden();
   await expect(page.locator("#water")).toHaveText("132.3°F");
+  async function reopen(id: string) {
+    await page.evaluate((id) => sessionStorage.setItem("testNanoId", id), id);
+    await page.reload();
+    await page.click("#nano");
+    await page.clock.runFor(5200);
+    await expect(page.locator("#water")).toHaveText("132.3°F");
+  }
+  await reopen("other");
+  await expect(page.locator("#scaleCard")).toBeVisible();
+  await expect(page.locator("#apply")).toBeDisabled();
+  await reopen("test");
+  await expect(page.locator("#scaleCard")).toBeHidden();
+  await expect(page.locator("#apply")).toBeEnabled();
+  await page.click("#diagLink");
+  await page.click("#scaleReset");
+  await expect(page.locator("#scaleCard")).toBeVisible();
+  await reopen("test");
+  await expect(page.locator("#apply")).toBeDisabled();
+  await expect(page.locator("#scaleCard")).toBeVisible();
 });
 for (const mode of [
   "read",

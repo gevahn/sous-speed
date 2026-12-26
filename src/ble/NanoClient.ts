@@ -15,10 +15,17 @@ export class NanoClient {
     return temperature(this.unit === 1 ? "F" : "C");
   }
   needsScale = false;
-  constructor(readonly ask: Request) {}
+  constructor(
+    readonly ask: Request,
+    private readonly forgetScale?: () => void,
+  ) {}
+  clearBathScale() {
+    this.bathScale = undefined;
+    this.forgetScale?.();
+  }
   invalidate() {
     this.unit = null;
-    this.bathScale = undefined;
+    this.clearBathScale();
     this.needsScale = false;
     this.revision++;
   }
@@ -55,6 +62,15 @@ export class NanoClient {
     // Some Nano readings appear to use display units despite a 0.01 C tag.
     // Never change the interpretation of the other sensors or the setpoint.
     const ambiguous = bath.unit === 4 && this.unit === 1;
+    // Only reuse a match for the same ambiguous packet format and display mode.
+    if (
+      this.bathScale &&
+      (!ambiguous ||
+        (this.bathScale === "C"
+          ? bath.reading > 100
+          : bath.reading < 32 || bath.reading > 212))
+    )
+      this.clearBathScale();
     this.needsScale = ambiguous && !this.bathScale;
     const water =
       ambiguous &&

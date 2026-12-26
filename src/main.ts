@@ -483,15 +483,16 @@ async function connect(
         : sim.ask;
       if (disconnected) return;
       stage("Reading units and bath");
-      const nano = new NanoClient(ask);
-      if (known && known.id === deviceId && confirmedScale) {
-        // This scale is only confirmed for ambiguous water packets in °F.
-        // units() invalidates it before any writes if the Nano has changed units.
-        nano.unit = 1;
-        nano.bathScale = confirmedScale;
+      const key = d?.id ? "bathScale1:" + d.id : null;
+      const nano = new NanoClient(ask, () => {
+        if (key && !disconnected) ui.save(key, null);
+      });
+      const saved = confirmedScale ?? (key ? ui.get<unknown>(key, null) : null);
+      if (saved === "F" || saved === "C") {
+        nano.bathScale = saved;
         log(
-          "Nano reconnect · rechecking units for confirmed water scale " +
-            confirmedScale,
+          "Nano · rechecking units and sensor format for saved water scale " +
+            saved,
         );
       }
       control = new Supervisor(nano);
@@ -588,6 +589,7 @@ for (const option of ["F", "C"] as const)
     )
       return;
     c.nano.bathScale = option;
+    if (deviceId) ui.save("bathScale1:" + deviceId, option);
     ready = false;
     clearScale();
     log("Water sensor scale confirmed " + option);
@@ -595,7 +597,7 @@ for (const option of ["F", "C"] as const)
   };
 field("scaleReset").onclick = () => {
   if (!control || busy || job || stopping || restoring || recover) return;
-  control.nano.bathScale = undefined;
+  control.nano.clearBathScale();
   control.nano.needsScale = true;
   ready = false;
   clearScale();
