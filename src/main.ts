@@ -6,6 +6,8 @@ import {
   connectProbe,
   SensorReadCancelled,
 } from "./ble/link";
+import { diagnostics } from "./ble/diagnostics";
+import { shareText } from "./share";
 import { NanoClient } from "./ble/NanoClient";
 import { Override, Supervisor } from "./control/Supervisor";
 import { CoreTracker, coreIndex, coldest } from "./control/core";
@@ -104,6 +106,7 @@ let stopping = false;
 let f = ui.get<string>("displayUnit", "F") !== "C",
   target = 55;
 let scale = temperature(f ? "F" : "C");
+const bt = diagnostics(ui, version, mock, () => scale);
 const unit = () => scale.symbol;
 const temp = (v?: number) =>
   v === undefined ? "—" : scale.fromC(v).toFixed(1);
@@ -164,7 +167,11 @@ function render() {
   );
 }
 async function lock() {
-  if (!wake && !document.hidden && (since || job || guide.keepAwake()))
+  if (
+    !wake &&
+    !document.hidden &&
+    (since || job || guide.keepAwake() || bt.running)
+  )
     try {
       wake = await navigator.wakeLock.request("screen");
       wake.onrelease = () => {
@@ -431,6 +438,8 @@ async function connect(
   let d = known,
     disconnected = false;
   const stage = (s: string) => {
+    if (isProbe && !disconnected && s === "Enabling probe notifications")
+      bt.attempt("notify");
     if (!disconnected) progress(isProbe, s);
   };
   function lost() {
@@ -445,6 +454,7 @@ async function connect(
     }
     disconnected = true;
     if (isProbe) {
+      bt.link(false);
       if (job?.hold) pauseFlow("Probe disconnected", false);
       connected = false;
       latest = undefined;
@@ -530,6 +540,8 @@ async function connect(
     opened = true;
     d?.addEventListener("gattserverdisconnected", lost, { once: true });
     if (isProbe) {
+      if (d) bt.select(d);
+      bt.attempt(attempt);
       if (d)
         await connectProbe(
           d,
@@ -551,10 +563,12 @@ async function connect(
           stage,
           lost,
           attempt,
+          bt.read,
         );
       else sample(sim.sample());
       if (disconnected) return;
       connected = true;
+      bt.link(true);
       progress(true, "");
     } else {
       const ask = d
@@ -649,6 +663,8 @@ async function connect(
         release?.();
       }
       if (isProbe) {
+        bt.link(false);
+        bt.finish("Disconnected");
         if (job?.hold) pauseFlow("Probe disconnected", false);
         connected = false;
         latest = undefined;
@@ -668,6 +684,13 @@ async function connect(
     };
   } catch (e) {
     if (disconnected) return;
+    if (isProbe) {
+      if (bt.armed) bt.finish("Selection cancelled");
+      else
+        bt.attempt(
+          e instanceof BluetoothTimeout ? e.message : "Connection failed",
+        );
+    }
     d?.removeEventListener("gattserverdisconnected", lost);
     if (opened) d?.gatt?.disconnect();
     release?.();
@@ -865,6 +888,8 @@ el("copy").onclick = async () => {
     show("copy", "Use Save log");
   }
 };
+field("shareFrames").onclick = async () =>
+  show("info", await shareText("sous-speed.txt", lines.join("\n")));
 el("save").onclick = () => {
   const a = document.createElement("a");
   a.href = URL.createObjectURL(
@@ -2675,6 +2700,18 @@ if (mock) {
   void connect(false);
   void connect(true);
 }
+if (
+  new URLSearchParams(location.search).get("diagnostics") === "1" &&
+  !pauseReason &&
+  !recover &&
+  !stopPending
+) {
+  ui.tab("cal");
+  field("btLab").setAttribute("open", "");
+  requestAnimationFrame(() =>
+    field("btLab").scrollIntoView({ block: "start" }),
+  );
+}
 if (import.meta.env.PROD && "serviceWorker" in navigator) {
   const sw = navigator.serviceWorker;
   const registration = sw.register("./sw.js", { updateViaCache: "none" });
@@ -2746,7 +2783,11 @@ plot(f);
 setInterval(() => {
   if (mock) {
     sim.advance();
-    if (connected) sample(sim.sample());
+    if (connected) {
+      const packet = sim.sample();
+      sample(packet);
+      bt.demo(packet);
+    }
   }
   if (connected && (!last || Date.now() - last > 10000)) {
     core = undefined;
@@ -2766,8 +2807,9 @@ setInterval(() => {
     ring();
   }
   if (!dialog.open) lastAlert = 0;
-  if ((guide.keepAwake() || job?.hold) && !wake) void lock();
-  else if (!guide.keepAwake() && !since && !job && wake) void wake.release();
+  if ((guide.keepAwake() || job?.hold || bt.running) && !wake) void lock();
+  else if (!bt.running && !guide.keepAwake() && !since && !job && wake)
+    void wake.release();
   tick();
 }, 1000);
 setInterval(() => void poll(), mock ? 1000 : 5000);

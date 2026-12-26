@@ -1,3 +1,4 @@
+import { shareText } from "./share";
 import { duration } from "./control/longCook";
 import { plotSession, sessionPoints } from "./chart";
 import { temperature, celsius, type Temperature } from "./temperature";
@@ -127,6 +128,25 @@ export function panes(mock: boolean) {
 </div><p>Reaching the target does not confirm pasteurization.</p></div>
 </article>
 <article class="pane" id="cal" hidden>
+<details id="btLab"><summary>Bluetooth diagnostics · Probe</summary>
+<p>Compare broadcasts with direct reads for 60 seconds. Keep this page visible. No heating or probe commands beyond reading status.</p>
+<div class="row"><b id="btPhase">Ready</b><small id="btTime">60 s</small></div>
+<progress id="btBar" max="60" value="0" aria-label="Bluetooth test elapsed"></progress>
+<div class="btPair">
+<div><strong>Advertisements</strong><b id="advTemp">—</b><small id="advMode">T1 · tip</small><p id="advStats"></p></div>
+<div><strong>Direct reads</strong><b id="readTemp">—</b><small id="readMode">T1 · tip</small><p id="readStats"></p></div>
+</div>
+<p id="btHint" role="status">Start with the probe near the phone. Choose the thermometer itself.</p>
+<button id="btStart">Compare for 60 seconds</button>
+<button id="btEnd" hidden>Finish early</button>
+<div id="btResults" hidden>
+<button id="btCopy">Copy summary</button>
+<button id="btShare">Share report</button>
+<button id="btSave">Save</button>
+<details><summary>Report preview</summary><div id="btText"></div></details></div>
+<p id="btMessage" role="status"></p>
+<p class="btFine">T1 is the tip in both columns. Times are recorded by your phone. Repeated broadcasts can carry the same measurement. Only direct probe status feeds the cooker.</p>
+</details>
 <div class="row">Hardware testing <small id="count"></small></div>
 
 <progress id="progress" max="9" value="0" aria-label="Completed hardware checks"></progress>
@@ -140,7 +160,7 @@ export function panes(mock: boolean) {
 </div>
 <details class="evidence"><summary>Steps and recorded results</summary><div id="historySteps"></div><button id="restartGuide">Restart hardware tests</button></details>
 <label>Additional notes (optional)<textarea rows="2" id="notes" placeholder="Firmware, physical observations or unexpected behavior"></textarea></label>
-<button id="report">Download test report</button>
+<button id="report">Download test report</button><button id="shareHardware">Share test report</button>
 <div id="cooldown">
 <div class="row">Pot cooldown <small id="coolPhase">Setup</small></div>
 <p>Plain water only. This test uses the Nano alone. <span id="coolTargets"></span></p>
@@ -421,7 +441,15 @@ export function panes(mock: boolean) {
         row.after(panel);
         redraw();
       };
-      row.append(label, graph, csv, del);
+      const share = document.createElement("button");
+      share.textContent = "Share";
+      share.onclick = async () => {
+        share.textContent = await shareText(
+          "session-" + Date.parse(h.id) + ".csv",
+          h.lines.join("\n"),
+        );
+      };
+      row.append(label, graph, csv, share, del);
       if (graph.dataset.long === "true" && active !== h && h.lines.length > 1) {
         const index = h.lines[0].split(",").indexOf("alerts");
         const events = document.createElement("details"),
@@ -478,6 +506,7 @@ export function panes(mock: boolean) {
     field,
     tab,
     download,
+    shareText,
     pots,
     record,
     start,

@@ -34,6 +34,14 @@ Use Node 20.18 or 22 and Chrome. Run `npm ci`, then `npm run dev`. Open the loca
 
 Run `npm test`, `npm run build` and `npx playwright test`. The production build in dist includes an offline cache. Use HTTPS or GitHub Pages with GitHub Actions as its deployment source. The workflow publishes pushes to the default branch. For Android Chrome over USB, use Chrome DevTools port forwarding to forward port 5173 to localhost:5173 and open http://localhost:5173 on the phone.
 
+## Compare probe broadcasts and direct reads
+
+[Open Bluetooth diagnostics](https://darkcorners.dev/sous-speed/?diagnostics=1) in Calibration. On Android Chrome the experimental Web Platform features flag may be needed for `watchAdvertisements()`. Close other probe apps, keep this page visible, tap **Compare for 60 seconds** and choose the thermometer itself. Test beside the phone in air first. Repeat in the intended position. The Nano can stay disconnected. [Try a simulated report](https://darkcorners.dev/sous-speed/?mock=1&diagnostics=1) to see the controls.
+
+The test observes the existing GATT reads and watches manufacturer data from the selected probe only. It never uses broadcasts for control or credited time. The two columns show T1, including in Instant Read mode. A broadcast has no measurement sequence. One measurement can appear in many packets, and Chrome may filter them. Counts represent browser deliveries, not all radio transmissions. Direct read latency is measured on the phone. The report flags reads that timed out while decoded broadcasts were still arriving. If the probe connection has already switched to notifications, disconnect and start the comparison from the picker for a fresh direct-read attempt.
+
+The latest comparison stays in this browser. **Copy summary** copies the short result for chat. **Share report** opens the device share sheet with the event trace where supported, or with summary text. **Save** downloads the text file. Only the comparison report omits probe serial numbers and device IDs. Existing raw logs, session CSVs and hardware reports have separate share buttons. Review them before sharing. Avoid leaving an active cook to share a file.
+
 ## Plain-water test
 
 1. Close the Anova app. Connect each device separately. If discovery fails, expand Bluetooth diagnostics and enable all devices. Pick the probe itself. If the initial status read times out, the app reconnects for a longer read and then tries notifications on a fresh connection. To bypass both direct reads for one connection, check **Use notifications only** in Bluetooth diagnostics before selecting the probe. Keep the phone close to the probe until a temperature appears.

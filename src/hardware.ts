@@ -613,31 +613,31 @@ export function hardware(
     history();
     refresh();
   };
-  field("report").onclick = () =>
-    ui.download(
-      "hardware.txt",
-      [
-        mock ? "SIMULATION" : "HARDWARE",
-        new Date().toISOString(),
-        ...titles.map(
-          (t, i) =>
-            t +
-            " — " +
-            (book.results[i]
-              ? book.results[i].at + " " + book.results[i].detail
-              : "Pending"),
-        ),
-        ...(book.failures ?? []),
-        ...Object.entries(book.traces ?? {}).flatMap(([kind, rows]) => [
-          "Recent " + kind + " events",
-          ...rows,
-        ]),
-        field("notes").value,
-        field("pots").textContent,
-        "Sample Bluetooth packets",
-        ...book.frames,
-      ].join("\n"),
-    );
+  const report = () =>
+    [
+      mock ? "SIMULATION" : "HARDWARE",
+      new Date().toISOString(),
+      ...titles.map(
+        (t, i) =>
+          t +
+          " — " +
+          (book.results[i]
+            ? book.results[i].at + " " + book.results[i].detail
+            : "Pending"),
+      ),
+      ...(book.failures ?? []),
+      ...Object.entries(book.traces ?? {}).flatMap(([kind, rows]) => [
+        "Recent " + kind + " events",
+        ...rows,
+      ]),
+      field("notes").value,
+      field("pots").textContent,
+      "Sample Bluetooth packets",
+      ...book.frames,
+    ].join("\n");
+  field("report").onclick = () => ui.download("hardware.txt", report());
+  field("shareHardware").onclick = async () =>
+    text("shareHardware", await ui.shareText("hardware.txt", report()));
   history();
   if (index === 8 && reopened) ui.tab("cal");
   return {

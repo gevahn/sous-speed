@@ -23,6 +23,7 @@ export function choose(isProbe: boolean, all: boolean) {
           ],
         }),
     optionalServices: [service],
+    ...(isProbe ? { optionalManufacturerData: [0x09c7] } : {}),
   });
 }
 type Progress = (stage: string) => void;
@@ -84,6 +85,10 @@ export async function connectProbe(
   progress: Progress = () => {},
   reconnect: () => void = () => {},
   attempt: ProbeAttempt = "direct",
+  observeRead?: (
+    started: number,
+    result: Uint8Array | "timeout" | "failed" | "interrupted",
+  ) => void,
 ) {
   const s = await service(device, probe(0), progress).catch((e) => {
     if (e.name === "NotFoundError")
@@ -127,7 +132,30 @@ export async function connectProbe(
   const changed = () => {
     if (c.value) deliver(c.value);
   };
+  let pending: number | undefined;
+  const record = (
+    result: Uint8Array | "timeout" | "failed" | "interrupted",
+  ) => {
+    if (pending === undefined) return;
+    const started = pending;
+    pending = undefined;
+    observeRead?.(started, result);
+  };
+  const readStatus = () => {
+    pending = performance.now();
+    return c.readValue().then(
+      (view) => {
+        record(bytes(view));
+        return view;
+      },
+      (err) => {
+        record("failed");
+        throw err;
+      },
+    );
+  };
   const stop = () => {
+    record("interrupted");
     closed = true;
     clearTimeout(timer);
     clearTimeout(staleTimer);
@@ -138,6 +166,7 @@ export async function connectProbe(
   c.addEventListener("characteristicvaluechanged", changed);
   const restart = (e: unknown) => {
     if (closed) return;
+    if (e instanceof BluetoothTimeout) record("timeout");
     progress(String(e));
     stop();
     device.gatt?.disconnect();
@@ -146,7 +175,7 @@ export async function connectProbe(
   const poll = async () => {
     if (closed) return;
     try {
-      deliver(await timed("Probe status read", c.readValue(), 8000));
+      deliver(await timed("Probe status read", readStatus(), 8000));
       if (!closed) timer = window.setTimeout(poll, 2000);
     } catch (e) {
       restart(e);
@@ -161,7 +190,7 @@ export async function connectProbe(
           ? "Retrying direct read · up to 15 s"
           : "Reading status",
       );
-      const read = c.readValue().then(deliver, (e) => {
+      const read = readStatus().then(deliver, (e) => {
         if (!closed) progress("Read failed (" + String(e) + ")");
       });
       await timed("Probe status read", Promise.race([read, first]), timeout);
@@ -189,6 +218,7 @@ export async function connectProbe(
     }
     if (!closed) progress("Receiving probe notifications");
   } catch (e) {
+    if (e instanceof BluetoothTimeout) record("timeout");
     stop();
     throw e;
   }

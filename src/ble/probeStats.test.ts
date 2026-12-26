@@ -1,0 +1,50 @@
+import { expect, test } from "vitest";
+import { advertisement, ProbeStats } from "./probeStats";
+function frame() {
+  const b = new DataView(new ArrayBuffer(38), 7, 23);
+  b.setUint8(0, 1);
+  let packed = 0n;
+  for (let i = 7; i >= 0; i--) packed = packed * 8192n + BigInt(800 + i * 20);
+  for (let i = 5; i < 18; i++) {
+    b.setUint8(i, Number(packed & 255n));
+    packed >>= 8n;
+  }
+  return b;
+}
+test("decode manufacturer view without company id at a byte offset; reject relays", () => {
+  const b = frame();
+  expect(advertisement(b)?.t).toEqual([20, 21, 22, 23, 24, 25, 26, 27]);
+  b.setUint8(18, 1);
+  expect(advertisement(b)?.t).toEqual([20]);
+  b.setUint8(0, 2);
+  expect(advertisement(b)).toBeUndefined();
+  expect(advertisement(new DataView(new ArrayBuffer(10)))).toBeUndefined();
+});
+test("identical temperatures are independent of GATT sequence advancement and packet arrival", () => {
+  const s = new ProbeStats(0, false);
+  const b = frame();
+  s.broadcast(300, b, -80);
+  s.broadcast(400, b, -60);
+  s.broadcast(500);
+  s.read(8001, 8000, "timeout");
+  s.link(9000, true);
+  s.link(10000, false);
+  s.link(12000, true);
+  const bytes = new Uint8Array(30);
+  for (const n of [23, 23, 24, 1]) {
+    bytes[4] = n;
+    s.read(13000, 52, bytes);
+  }
+  expect([
+    s.seen,
+    s.adv.count,
+    s.direct.count,
+    s.advances,
+    s.repeats,
+    s.resets,
+  ]).toEqual([3, 2, 4, 1, 1, 1]);
+  expect(s.stats(14000).link).toContain("11.0 s without GATT ready");
+  expect(s.stats(14000).adv).toContain("-70 dBm avg");
+  expect(s.timeoutsWithAds).toBe(1);
+  expect(s.disconnects).toBe(1);
+});
