@@ -76,6 +76,19 @@ export function sensor(bytes: Uint8Array) {
   };
 }
 export const sensors = (bytes: Uint8Array) => fields(bytes).list(1).map(sensor);
+export function nanoFaults(flags: number) {
+  const faults: [number, string][] = [
+    [16, "water leak"],
+    [32, "low water"],
+    [64, "motor stuck"],
+    [128, "heater over-temperature"],
+    [256, "triac over-temperature"],
+  ];
+  return faults
+    .filter(([mask]) => flags & mask)
+    .map(([, reason]) => reason)
+    .join(", ");
+}
 export function status(bytes: Uint8Array) {
   const f = fields(bytes[0] === 0 ? bytes.slice(2) : bytes);
   // The AN400 can send SYSTEM_ALERT_VECTOR as two bare varints.

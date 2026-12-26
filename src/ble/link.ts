@@ -227,6 +227,13 @@ export async function connectNano(
               : reject(Error("Command ID mismatch"));
         });
         const write = async () => {
+          if (cmd === Cmd.Stop || cmd === Cmd.Start || cmd === Cmd.Timer)
+            log(
+              "App sending " +
+                Cmd[cmd] +
+                (cmd === Cmd.Timer ? " " + arg + " min" : ""),
+              new Uint8Array(),
+            );
           for (let i = 0; i < packet.length; i += 20) {
             const part = packet.slice(i, i + 20);
             log("TX", part);

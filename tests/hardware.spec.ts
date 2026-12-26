@@ -24,10 +24,14 @@ test("guided hardware run, automatic evidence and closure recovery", async ({
   await expect(page.locator("#read")).toHaveText("138.2°F");
   await page.clock.runFor(21000);
   await expect(page.locator("#count")).toHaveText("5 / 9");
+  await expect(page.locator("#testStatus")).toContainText(
+    "The app stopped the Nano",
+  );
   await expect(page.locator("#state")).toHaveText("Idle");
   await page.click("#nextTest");
   await page.clock.runFor(76000);
   await expect(page.locator("#count")).toHaveText("6 / 9");
+  await expect(page.locator("#testStatus")).toContainText("Timer read 1 → 0");
   await page.click("#nextTest");
   await page.clock.runFor(760000);
   await expect(page.locator("#count")).toHaveText("8 / 9");

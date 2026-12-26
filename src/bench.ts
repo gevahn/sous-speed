@@ -14,6 +14,7 @@ export async function testCooker(
   signal: AbortSignal,
   display: () => Temperature,
   status: (s: string) => void,
+  trace: (s: string) => void,
   update: (t: number, motor: number, water: number) => void,
 ) {
   const n = c.nano,
@@ -45,6 +46,14 @@ export async function testCooker(
     await n.units();
     const t = await n.target();
     check();
+    trace(
+      "Bath " +
+        display().format(r.water) +
+        " · set " +
+        display().format(t) +
+        " · motor " +
+        (r.motor ?? "unknown"),
+    );
     if (r.motor === undefined) throw Error("Missing motor speed.");
     if (expected !== undefined && Math.abs(expected - t) > 0.04)
       throw Error("Unexpected Nano setpoint.");
@@ -52,13 +61,18 @@ export async function testCooker(
     update(t, r.motor, r.water);
     return r.motor;
   }
+  async function remaining() {
+    const minutes = value(await n.ask(Cmd.Minutes));
+    trace("Timer readback " + minutes + " min");
+    return minutes;
+  }
   let bath = 0;
   let started = false,
     detail = "";
   try {
     if ((await read()) !== 0) throw Error("Motor already running.");
     check();
-    if (value(await n.ask(Cmd.Minutes)) !== 0)
+    if ((await remaining()) !== 0)
       throw Error("Clear the existing timer on the Nano first.");
     check();
     started = true;
@@ -165,8 +179,9 @@ export async function testCooker(
       check();
       await n.ask(Cmd.Timer, 1);
       const start = Date.now();
-      if (value(await n.ask(Cmd.Minutes)) !== 1)
-        throw Error("One-minute timer not confirmed.");
+      const initial = await remaining();
+      if (initial !== 1)
+        throw Error("Requested 1 min but Nano returned " + initial + " min.");
       for (;;) {
         status(
           "Timer set · waiting for expiry · " +
@@ -174,7 +189,7 @@ export async function testCooker(
             " s elapsed",
         );
         await wait(5000);
-        const left = value(await n.ask(Cmd.Minutes));
+        const left = await remaining();
         const speed = await read(expected);
         const elapsed = Math.round((Date.now() - start) / 1000);
         if (left === 0) {
@@ -191,13 +206,33 @@ export async function testCooker(
             ")";
           break;
         }
-        if (speed <= 0 || left !== 1 || elapsed >= 600)
-          throw Error("Timer expiry could not be verified.");
+        if (speed <= 0)
+          throw Error(
+            "Motor stopped before app Stop · timer " +
+              left +
+              " min, elapsed " +
+              elapsed +
+              " s.",
+          );
+        if (left !== 1)
+          throw Error(
+            "Unexpected timer reading " +
+              left +
+              " min after " +
+              elapsed +
+              " s.",
+          );
+        if (elapsed >= 600) throw Error("Timer did not expire in 10 minutes.");
       }
     }
+  } catch (e) {
+    trace("Test interrupted · " + String(e));
+    throw e;
   } finally {
     if (started && !signal.aborted) {
-      status("Requesting Stop…");
+      const reason = detail ? "test complete" : "test interrupted";
+      trace("App requesting Stop · " + reason);
+      status("Requesting Stop · " + reason);
       await c.stop();
     }
   }

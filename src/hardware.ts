@@ -21,7 +21,7 @@ const descriptions = (d: Temperature) => [
   `Confirm the probe’s immersion limits. Place the sensing end in stirred ice water. Use normal mode. The app checks five readings within ${d.difference(1)} of ${d.format(0)}.`,
   `Put the probe in the same stirred, warm water as the Nano. Let both readings settle. Use water above ${d.format(20)}.`,
   "Seal the probe in a bag at cooking depth within its immersion limits. Keep it there for one minute. A 30-second signal gap interrupts the test.",
-  `Remove the probe and leave it connected nearby. With plain water between the fill marks, start from idle. The test sets ${d.format(benchTarget)} → ${d.format(benchLower)} → ${d.format(benchTarget)}, checks the motor and readbacks, then requests Stop. It does not wait for the bath to heat.`,
+  `Remove the probe and leave it connected nearby. With plain water between the fill marks, start from idle. The test sets ${d.format(benchTarget)} → ${d.format(benchLower)} → ${d.format(benchTarget)}, checks the motor and readbacks, then stops the Nano on purpose. Start the timer test separately.`,
   `Stay at the Nano with plain water near ${d.format(benchTarget)}. The test sets ${d.format(benchTarget)}, sets a one-minute timer and reads its countdown and motor. It requests Stop after expiry or timeout.`,
   `Remove lid and sleeve. Start with plain water near ${d.format(benchTarget)}. After settling, the test lowers the setpoint toward ${d.format(rampTarget(20))} in 20 steps, one every 30 seconds, records bath response and requests Stop. Keep this page visible.`,
   "Keep the phone awake, this page visible and both devices nearby. The Nano can stay idle. A disconnect, hidden page or stale signal restarts the uninterrupted interval. ASYNC silence is recorded too.",
@@ -447,6 +447,11 @@ export function hardware(
       } finally {
         active = false;
       }
+      if (index === 5 && kind === "changes")
+        msg =
+          "Setpoint test passed. The app stopped the Nano. Tap Run timer test when ready.";
+      if (index === 6 && kind === "timer")
+        msg = "Timer test passed. " + book.results[5].detail;
     } else if (index === 8) {
       if (reopened) {
         pass(book.closure + " · Observed " + field("outcome").value);

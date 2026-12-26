@@ -2,7 +2,7 @@ import { choose, connectNano, connectProbe } from "./ble/link";
 import { NanoClient } from "./ble/NanoClient";
 import { Override, Supervisor } from "./control/Supervisor";
 import { probe } from "./protocol/probe";
-import { Cmd, value } from "./protocol/nano";
+import { Cmd, nanoFaults, value } from "./protocol/nano";
 import { celsius, fahrenheit, temperature } from "./temperature";
 import { simulator } from "./sim/devices";
 import { curve, coolingAt } from "./control/cooling";
@@ -207,12 +207,12 @@ async function stop() {
     render();
   }
 }
-async function fault(c: Supervisor) {
+async function fault(c: Supervisor, reason = "water level or leak sensor") {
   if (c !== control || c.fault) return;
   c.fault = true;
   render();
   const stopping = stop();
-  warn("Cooker fault. Stop requested.");
+  warn("Nano fault · " + reason + ". Stop requested.");
   await stopping;
 }
 function progress(p: boolean, msg: string) {
@@ -380,9 +380,21 @@ async function connect(
             (s) => {
               if (disconnected || !control) return;
 
-              if (s.alerts & 496) {
+              const reason = nanoFaults(s.alerts);
+              const raised = s.alerts & ~s.previous;
+              log(
+                "Nano flags " +
+                  s.previous +
+                  " → " +
+                  s.alerts +
+                  (raised & 4 ? " · target reached" : "") +
+                  (raised & 512 ? " · timer started" : "") +
+                  (raised & 8192 ? " · timer expired" : "") +
+                  (reason ? " · " + reason : ""),
+              );
+              if (reason) {
                 alerts = "Fault " + s.alerts;
-                void fault(control);
+                void fault(control, reason);
                 return;
               }
               if (s.alerts & 2048 && !(s.previous & 2048)) {
@@ -587,7 +599,10 @@ pre.parentElement!.addEventListener("toggle", () => log("Diagnostics"));
 document.onvisibilitychange = () => {
   if (document.hidden) {
     guide.interrupt("Page hidden.");
-    if (bench) void stop();
+    if (bench) {
+      log("App Stop requested · page hidden");
+      void stop();
+    }
     control?.cancel();
     if (job?.auto) pauseFlow("Page hidden", true);
   } else void lock();
@@ -1389,6 +1404,7 @@ async function runBench(kind: BenchKind) {
       task.signal,
       () => scale,
       guide.status,
+      (line) => log("Hardware " + kind + " · " + line),
       (value, rpm, bath) => {
         actual = value;
         motor = rpm;

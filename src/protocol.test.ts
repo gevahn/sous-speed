@@ -1,6 +1,14 @@
 import { expect, it, vi } from "vitest";
 import { decode, encode, Frames } from "./protocol/cobs";
-import { sensor, frame, integer, status, Cmd, celsius } from "./protocol/nano";
+import {
+  sensor,
+  frame,
+  integer,
+  status,
+  Cmd,
+  celsius,
+  nanoFaults,
+} from "./protocol/nano";
 import { temperatures, probe } from "./protocol/probe";
 import { Supervisor } from "./control/Supervisor";
 import { NanoClient } from "./ble/NanoClient";
@@ -31,6 +39,12 @@ it("frames Nano vectors at every split", () => {
   expect(new Frames().push(frame(7, integer(0)).slice(0, -1), true)).toEqual([
     hex("00 07 08 00"),
   ]);
+});
+it("separates timer and target flags from Nano protection faults", () => {
+  expect(nanoFaults(2 | 4 | 512 | 8192)).toBe("");
+  const state = status(hex("00 1b 08 02 10 86 05"));
+  expect(nanoFaults(state.alerts)).toBe("heater over-temperature");
+  expect(nanoFaults(256 | 64)).toBe("motor stuck, triac over-temperature");
 });
 it("decodes Nano status with and without header", () => {
   expect(sensor(hex("08 a8 04 10 00 18 00")).reading).toBe(55.2);
