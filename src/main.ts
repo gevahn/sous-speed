@@ -340,6 +340,7 @@ async function connect(
       clearScale();
       bench?.abort();
       motor = undefined;
+      show("remaining", "");
     }
     disconnected = true;
     if (isProbe) {
@@ -454,8 +455,12 @@ async function connect(
               if (s.alerts & 2 && !(s.previous & 2)) running(true);
               if (s.alerts & 8192 && job?.auto)
                 pauseFlow("Timer expired", true);
-              if (s.alerts & 8192)
+              if (raised & 512)
+                show("remaining", "Countdown started on the Nano.");
+              if (raised & 8192) {
+                show("remaining", "Nano reported timer expiry.");
                 show("info", "Timer expired. Check cooker status.");
+              }
             },
             stage,
           )
@@ -573,7 +578,10 @@ field("scaleReset").onclick = () => {
   void poll();
 };
 function resetButton(p: boolean) {
-  if (!p) clearScale();
+  if (!p) {
+    clearScale();
+    show("remaining", "");
+  }
   const id = p ? "probe" : "nano";
   badge(p, "Offline");
   input(id).disabled = false;
@@ -604,7 +612,14 @@ async function action(id: string) {
           throw Error("Choose 1–90 minutes");
         await c.nano.ask(Cmd.Timer, minutes);
       }
-      show("remaining", value(await c.nano.ask(Cmd.Minutes)) + " min reported");
+      const wholeMinutes = value(await c.nano.ask(Cmd.Minutes));
+      if (c === control)
+        show(
+          "remaining",
+          wholeMinutes === 0
+            ? "Under 1 minute or no active timer. Check the Nano for seconds."
+            : wholeMinutes + " whole min reported. Check the Nano for seconds.",
+        );
     } else {
       if (!mock && window.AudioContext) {
         audio ??= new AudioContext();

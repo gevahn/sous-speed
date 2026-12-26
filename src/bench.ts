@@ -197,7 +197,7 @@ export async function testCooker(
         status(
           (zeroAt === undefined
             ? "Timer set"
-            : "Zero minutes · checking for remaining seconds") +
+            : "Under 1 minute · seconds may remain") +
             " · waiting for expiry · " +
             elapsed +
             " s elapsed",

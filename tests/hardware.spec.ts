@@ -29,7 +29,10 @@ test("guided hardware run, automatic evidence and closure recovery", async ({
   );
   await expect(page.locator("#state")).toHaveText("Idle");
   await page.click("#nextTest");
-  await page.clock.runFor(76000);
+  await page.clock.runFor(15000);
+  await expect(page.locator("#testStatus")).toContainText("Under 1 minute");
+  await expect(page.locator("#state")).toHaveText("Running");
+  await page.clock.runFor(61000);
   await expect(page.locator("#count")).toHaveText("6 / 9");
   await expect(page.locator("#testStatus")).toContainText("Timer read 1 → 0");
   await page.click("#nextTest");

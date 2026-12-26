@@ -65,7 +65,9 @@ export function simulator(log: Log) {
         timer = Date.now() + arg! * 60000;
         break;
       case Cmd.Minutes:
-        data = integer(Math.max(0, Math.ceil((timer - Date.now()) / 60000)));
+        data = integer(
+          Math.max(0, Math.floor(Math.ceil((timer - Date.now()) / 1000) / 60)),
+        );
         break;
       case Cmd.Sensors:
         data = [

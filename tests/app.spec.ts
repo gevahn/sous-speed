@@ -22,6 +22,18 @@ test("manual water test", async ({ page }) => {
   await page.screenshot({ path: "test-results/web.png" });
   expect(errors).toEqual([]);
 });
+test("a zero-minute read can mean seconds remain", async ({ page }) => {
+  await page.clock.install();
+  await page.goto("/?mock=1");
+  await page.getByText("Cooker timer", { exact: true }).click();
+  await page.fill("#minutes", "1");
+  await page.click("#timer");
+  await page.clock.runFor(6000);
+  await page.click("#check");
+  await expect(page.locator("#remaining")).toContainText(
+    "Under 1 minute or no active timer",
+  );
+});
 test("offline reload", async ({ page, context }) => {
   await page.goto("/?mock=1");
   await page.evaluate(async () => {
@@ -34,7 +46,9 @@ test("offline reload", async ({ page, context }) => {
 
 test("version button checks the installed offline build", async ({ page }) => {
   await page.goto("/");
-  await page.evaluate(async () => { await navigator.serviceWorker.ready; });
+  await page.evaluate(async () => {
+    await navigator.serviceWorker.ready;
+  });
   await page.click("#version");
   await expect(page.locator("#updateStatus")).toContainText("is up to date");
   await page.click("#dismissUpdate");
