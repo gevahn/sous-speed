@@ -4,6 +4,16 @@
 
 Experimental Anova Nano controller with a Combustion Predictive Thermometer. Hardware has not been validated. Use plain water first and stay with the equipment. A dropped connection, background tab or dead phone can leave the heater running at its last setpoint. Stop at the cooker if in doubt.
 
+## Long cook
+
+Open **Cook → Long cook** or [try the shank simulation](https://darkcorners.dev/sous-speed/?mock=1&long=1). The cross-cut beef shank preset starts at 155°F and 24 hours. These are editable preferences, not a validated food safety schedule. Confirm that your probe supports the intended immersion. Charge it, clear the Nano timer, insert the probe into meat clear of bone, and check the proposed sensor. Tap **Test alarm** to check audio on your phone.
+
+Start a constant bath or monitor a running Nano already at the requested setpoint. Long cook uses the same verified device readings as Manual and bypasses the speed planner and cooling calibration. It locks the selected channel. No boost, countdown command or automatic stop at the time goal. The timer counts cumulative intervals bounded by fresh readings with both core and bath within ±1°F. It continues beyond the goal. Warmup, excursions and monitoring gaps do not count. An interruption can affect the food even when its time is excluded.
+
+The app records excursions immediately and alarms after 30 seconds out of range once warmed. It also alerts on low probe battery, prolonged warmup, lost monitoring, cooker issues and completion. Unacknowledged long-cook alerts repeat while the page runs. Leave the phone powered with this tab visible. Chrome can suspend background pages. There are no remote alerts. A closed tab or dead phone can leave the Nano running without monitoring.
+
+Progress is checkpointed locally every 10 seconds. After interruption, check the food and cooker, reconnect the same devices, and review the gap. **Resume monitoring** requires the running Nano at the same target and never starts the motor. Each resumed segment has its own graph, events and CSV with cumulative verified seconds. Stop on the Nano if the app cannot confirm Stop.
+
 ## Repeat a cook
 
 Open **Cook**. Connect the Nano and probe, or tap **Reconnect both devices** when the browser makes both saved devices available. The app remembers the last Cook or Manual tab on this browser. Manual temperature changes are separate from the recipe.

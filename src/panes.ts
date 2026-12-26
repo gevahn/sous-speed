@@ -1,3 +1,4 @@
+import { duration } from "./control/longCook";
 import { plotSession, sessionPoints } from "./chart";
 import { temperature, celsius, type Temperature } from "./temperature";
 import { coolingAt, type Bath } from "./control/cooling";
@@ -47,6 +48,31 @@ export function panes(mock: boolean) {
 <div class="tabs"><button data-page="manual">Manual</button><button data-page="cook">Cook</button><button data-page="cal">Calibration</button><button data-page="logs">Logs</button></div>
 <div id="resume" hidden></div>
 <article class="pane" id="cook" hidden>
+<div id="cookModes" class="row"><button id="speedMode" aria-pressed="true">Speed cook</button><button id="longMode" aria-pressed="false">Long cook</button></div>
+<div id="longPanel" hidden>
+<div class="row"><strong>Cross-cut beef shank</strong><small id="holdPhase">Setup</small></div>
+<div id="holdSetup">
+<div class="holdFields">
+<label>Bath <span id="holdUnit"></span><input type="number" inputmode="decimal" id="holdTarget" step="0.1" value="155"></label>
+<label>Hours at temp<input type="number" inputmode="decimal" id="holdHours" min="0.25" max="72" step="0.25" value="24"></label>
+</div>
+<label>Core sensor<select id="holdSensor"><option value="">Coldest in meat</option>${Array.from({ length: 6 }, (_, i) => `<option value="${i}">T${i + 1}</option>`).join("")}</select></label>
+<p>Insert into the thickest meat, clear of bone and air pockets. Check the selected sensor before locking it. Use a fully charged probe rated for this immersion.</p>
+</div>
+<div id="holdProgress" hidden>
+<div class="livePair"><span>Bath <b id="holdWater"></b></span><span id="holdPin"></span><span>Core <b id="holdCore"></b></span></div>
+<div class="holdMeter"><span>Verified time at temperature</span><b id="heldTime"></b><progress id="heldBar" max="1" value="0"></progress><div id="holdRemaining"></div></div>
+<p id="holdTotal"></p>
+</div>
+<p id="holdRules"></p>
+<p id="holdStatus" role="status"></p>
+<button id="holdStart"></button>
+<button id="holdClear" hidden>Archive interrupted cook</button>
+<p class="holdCaution">Keep this page visible, the phone powered and sound on. Background alerts can fail. Check water level regularly. Timing alone cannot verify food safety.</p>
+<button id="testAlert">Test alarm</button>
+<details id="holdHistory" hidden><summary>Cook events</summary><ol id="holdEvents"></ol></details>
+</div>
+<div id="speedPanel">
 <div class="row">Automatic control <small id="phase">Idle</small></div>
 <p id="modeInfo"></p><div id="autoSetup" hidden>
 <strong>Next step</strong>
@@ -98,7 +124,7 @@ export function panes(mock: boolean) {
 </div>
 <p id="guide" role="status"></p>
 <button id="insert" hidden>Food added · Begin tracking</button><button hidden id="dial">Simulate knob override</button><button id="loss" hidden>Simulate cooker disconnect</button>
-</div><p>Reaching the target does not confirm pasteurization.</p>
+</div><p>Reaching the target does not confirm pasteurization.</p></div>
 </article>
 <article class="pane" id="cal" hidden>
 <div class="row">Hardware testing <small id="count"></small></div>
@@ -311,7 +337,12 @@ export function panes(mock: boolean) {
   let rows: ReturnType<typeof sessionPoints> = [];
   function redraw() {
     if (!rows.length || !chart.clientWidth) return;
-    plotSession(chart, rows, scale.unit === "F");
+    plotSession(
+      chart,
+      rows,
+      scale.unit === "F",
+      selected?.dataset.long === "true" ? 75000 : 7500,
+    );
     const bath = rows.flatMap((r) => (r[1] === undefined ? [] : [r[1]]));
     summary.textContent =
       scale.symbol +
@@ -343,6 +374,13 @@ export function panes(mock: boolean) {
         del = document.createElement("button");
       row.className = "entry";
       label.textContent = h.title + " · " + new Date(h.id).toLocaleString();
+      if (h.title.startsWith("Long cook") && h.lines.length > 1) {
+        const col = h.lines[0].split(",").indexOf("verifiedSeconds");
+        const seconds = Number(h.lines.at(-1)?.split(",")[col]);
+        if (Number.isFinite(seconds))
+          label.textContent +=
+            " · " + duration(seconds * 1000) + " at temperature";
+      }
       csv.textContent = "CSV";
       csv.onclick = () =>
         download("session-" + Date.parse(h.id) + ".csv", h.lines.join("\n"));
@@ -362,6 +400,7 @@ export function panes(mock: boolean) {
         }
       };
       const graph = document.createElement("button");
+      graph.dataset.long = String(h.title.startsWith("Long cook"));
       graph.textContent = "Graph";
       graph.disabled = h === active || h.lines.length < 2;
       graph.setAttribute("aria-expanded", "false");
@@ -383,6 +422,25 @@ export function panes(mock: boolean) {
         redraw();
       };
       row.append(label, graph, csv, del);
+      if (graph.dataset.long === "true" && active !== h && h.lines.length > 1) {
+        const index = h.lines[0].split(",").indexOf("alerts");
+        const events = document.createElement("details"),
+          title = document.createElement("summary"),
+          entries = document.createElement("ol");
+        for (const line of h.lines.slice(1)) {
+          const fields = line.split(",");
+          if (!fields[index]) continue;
+          const li = document.createElement("li");
+          li.textContent =
+            new Date(fields[0]).toLocaleString() + " · " + fields[index];
+          entries.append(li);
+        }
+        if (entries.childElementCount) {
+          title.textContent = "Cook events (" + entries.childElementCount + ")";
+          events.append(title, entries);
+          row.append(events);
+        }
+      }
       field("history").append(row);
     }
   }
@@ -392,7 +450,7 @@ export function panes(mock: boolean) {
       title,
       id: new Date().toISOString(),
       lines: [
-        "time,T1,T2,T3,T4,T5,T6,T7,T8,coreSensor,bath,sent,readback,state,alerts,suggested,probeEstimate,center,tauSeconds,fitRMSE,uncertainty,quarterInch,probeSeconds,cut,diffusivityMM2s,requestedBoostF,controlMode,reportedCoreSensor,meatCount,probeMode,predictionState,probeStatus,fitSource,fitGood,lockedCoreSensor,thicknessMM",
+        "time,T1,T2,T3,T4,T5,T6,T7,T8,coreSensor,bath,sent,readback,state,alerts,suggested,probeEstimate,center,tauSeconds,fitRMSE,uncertainty,quarterInch,probeSeconds,cut,diffusivityMM2s,requestedBoostF,controlMode,reportedCoreSensor,meatCount,probeMode,predictionState,probeStatus,fitSource,fitGood,lockedCoreSensor,thicknessMM,verifiedSeconds,holdHours",
       ],
     };
     history.unshift(active);

@@ -12,6 +12,12 @@ import { CoreTracker, coreIndex, coldest } from "./control/core";
 import { probe, sameProbeSample } from "./protocol/probe";
 import { Cmd, nanoFaults, value } from "./protocol/nano";
 import { celsius, fahrenheit, temperature } from "./temperature";
+import {
+  HoldClock,
+  validCheckpoint,
+  type Checkpoint,
+} from "./control/longCook";
+import { longPanel } from "./longPanel";
 import { renderPreview } from "./previewPanel";
 import { measuredBath } from "./sim/measuredBath";
 import { simulator } from "./sim/devices";
@@ -41,6 +47,7 @@ const mock = new URLSearchParams(location.search).get("mock") === "1";
 const ui = panes(mock);
 let redrawComparison: (() => void) | undefined;
 const field = ui.field;
+const long = longPanel();
 const lines: string[] = [`Sous Speed ${version}`],
   pre = document.querySelector("pre")!;
 let asyncCount = 0;
@@ -68,8 +75,10 @@ function warn(msg: string) {
     msg +
       " The bath may still be hot. Check the Nano and use its own controls.",
   );
-  if (dialog.open) return;
-  dialog.showModal();
+  if (!dialog.open) dialog.showModal();
+  ring();
+}
+function ring() {
   navigator.vibrate?.([400, 200, 400]);
   if (audio?.state === "running") {
     const beep = audio.createOscillator();
@@ -241,6 +250,8 @@ async function stop() {
 async function fault(c: Supervisor, reason = "water level or leak sensor") {
   if (c !== control || c.fault) return;
   c.fault = true;
+  if (job?.hold)
+    holdEvent(job.hold.data, "Nano fault · " + reason + ". Stop requested.");
   render();
   const stopping = stop();
   warn("Nano fault · " + reason + ". Stop requested.");
@@ -434,6 +445,7 @@ async function connect(
     }
     disconnected = true;
     if (isProbe) {
+      if (job?.hold) pauseFlow("Probe disconnected", false);
       connected = false;
       latest = undefined;
       core = undefined;
@@ -480,6 +492,12 @@ async function connect(
         "That device belongs to the other connection. Select the " +
           (isProbe ? "probe." : "Nano."),
       );
+    if (
+      d &&
+      interrupted &&
+      d.id !== (isProbe ? interrupted.probe : interrupted.nano)
+    )
+      throw Error("Reconnect the original long cook devices.");
     if (isProbe && d) {
       if (job?.locked !== undefined && probeId !== d.id)
         throw Error("Reconnect the original probe to keep the locked core.");
@@ -631,6 +649,7 @@ async function connect(
         release?.();
       }
       if (isProbe) {
+        if (job?.hold) pauseFlow("Probe disconnected", false);
         connected = false;
         latest = undefined;
         core = undefined;
@@ -890,6 +909,7 @@ type Job = {
   lastStep: number;
   locked?: number;
   preferred?: number;
+  hold?: HoldClock;
 
   cal: string;
 };
@@ -940,6 +960,21 @@ let sent: number | undefined,
   lastLogged = 0,
   trackingAt = 0;
 let pauseReason = ui.get("paused", "");
+let interrupted: Checkpoint | undefined;
+let lastCheckpoint = 0,
+  lastAlert = 0,
+  lowReported = false;
+function holdEvent(c: Checkpoint, message: string, alarm = false) {
+  c.events.push(new Date().toLocaleString() + " · " + message);
+  if (c.events.length > 100) c.events.shift();
+  ui.save("long", c);
+  alerts = message;
+  logRow("Long cook");
+  if (alarm) {
+    lastAlert = Date.now();
+    warn(message);
+  }
+}
 function persist(cfg: Setup | null) {
   recover = cfg;
   ui.save("pending", cfg);
@@ -962,6 +997,15 @@ function observe(p: ReturnType<typeof probe>, now: number) {
     job.stage !== "Preheat"
   ) {
     const j = job;
+    if (j.hold) {
+      j.hold.breakInterval(now);
+      holdEvent(
+        j.hold.data,
+        "Core shifted. Check that the locked sensor is still in the meat.",
+        true,
+      );
+      return usable;
+    }
     j.feedback = session();
     trackingAt = now;
     if (j.stage !== "Hold")
@@ -997,7 +1041,7 @@ function logRow(state: string) {
     job?.cfg.cut,
     job?.cfg.diffusivity,
     job?.cfg.boost,
-    job?.cal ? "Calibration" : "Automatic",
+    job?.hold ? "Long cook" : job?.cal ? "Calibration" : "Automatic",
     t && t.reportedCore <= 5 ? t.reportedCore + 1 : "",
     t?.meatCount,
     t?.mode,
@@ -1006,14 +1050,21 @@ function logRow(state: string) {
     job?.feedback.fit?.source,
     job?.feedback.fit?.good,
     job?.locked === undefined ? "" : job.locked + 1,
-    job && !job.cal && field("thickness").value
+    job && !job.cal && !job.hold && field("thickness").value
       ? field("thickness").valueAsNumber * 25.4
       : undefined,
+    job?.hold ? job.hold.data.verified / 1000 : undefined,
+    job?.hold?.data.hours,
   ]);
   sent = undefined;
   alerts = "";
 }
 function endSession(reason: string) {
+  if (job?.hold || interrupted) {
+    ui.save("long", null);
+    interrupted = undefined;
+    lastAlert = 0;
+  }
   trajectory([]);
   if (job) {
     logRow(reason);
@@ -1047,6 +1098,15 @@ function pauseFlow(reason: string, lower: boolean) {
   if (!j) return;
   control?.cancel();
   trajectory([]);
+  if (j.hold) {
+    interrupted = j.hold.data;
+    pauseReason = reason;
+    holdEvent(interrupted, reason + " · Monitoring paused", true);
+    ui.end();
+    job = undefined;
+    render();
+    return;
+  }
   alerts = reason.replaceAll(",", " ");
   logRow("Paused");
   ui.end();
@@ -1515,7 +1575,8 @@ function renderFlow() {
         b.fan !== bath.fan,
     );
   renderPreview(
-    !field("cook").hidden &&
+    !long.selected &&
+      !field("cook").hidden &&
       !field("recipe").hidden &&
       configured &&
       cfg.target > celsius(41) &&
@@ -1672,6 +1733,7 @@ function renderFlow() {
             : " · Control paused. Check the cooker. Resume at target only, or stop to reset."),
   );
   field("resumeButton").hidden =
+    !!interrupted ||
     !pauseReason ||
     !!recover ||
     resumeTarget === null ||
@@ -1692,7 +1754,13 @@ function renderFlow() {
         ? "Reconnect original probe · Check T" + (savedLock.index + 1)
         : "Resume at target · Locked T" + (savedLock.index + 1),
     );
-  if (j && !j.cal) {
+  if (interrupted)
+    show(
+      "resume",
+      pauseReason + " · Long cook paused. Review the gap in Cook.",
+    );
+  renderLong();
+  if (j && !j.cal && !j.hold) {
     show("liveBath", temp(water) + unit());
     show("liveCore", temp(core) + unit());
     let guide =
@@ -1899,6 +1967,10 @@ function tick() {
   const j = job;
   if (!j) return;
   const now = Date.now();
+  if (j.hold) {
+    tickHold(j.hold, now);
+    return;
+  }
   if (now - lastLogged >= 5000) {
     lastLogged = now;
     logRow(j.stage);
@@ -2050,6 +2122,240 @@ function tick() {
   }
   renderFlow();
 }
+function holdPin() {
+  const value = field("holdSensor").value;
+  const selected =
+    interrupted?.sensor ??
+    job?.locked ??
+    (value === "" ? latest?.core : Number(value));
+  return latest && selected !== undefined && selected >= 0
+    ? coreIndex(latest.t, latest.meatCount, selected)
+    : -1;
+}
+function renderLong() {
+  const pin = holdPin();
+  const now = Date.now();
+  const fresh =
+    connected &&
+    !!latest &&
+    tracker.usable &&
+    tracker.at === last &&
+    now - last < 10000 &&
+    pin >= 0;
+  return long.render(scale, job?.hold, interrupted, {
+    busy: !!(
+      busy ||
+      stopping ||
+      recover ||
+      restoring ||
+      stopPending ||
+      job ||
+      guide.inProgress() ||
+      document.hidden
+    ),
+    blocked: !!(job || recover || pauseReason || stopPending || busy),
+    good:
+      !!control &&
+      ready &&
+      !control.fault &&
+      !control.nano.needsScale &&
+      water !== undefined &&
+      now - bathAt <= 15000,
+    matching:
+      !interrupted ||
+      ((!control || deviceId === interrupted.nano) &&
+        (!connected || probeId === interrupted.probe)),
+    fresh,
+    water,
+    core: fresh ? latest!.t[pin] : undefined,
+    choice: pin,
+    motor,
+    running: !!since,
+    actual,
+    low: !!latest?.low,
+    reason: pauseReason,
+    awake: !!wake,
+  });
+}
+function tickHold(clock: HoldClock, now: number) {
+  if (busy) return;
+  const c = clock.data;
+  const issue = guard((now - tracker.at) / 1000, 0, document.hidden);
+  if (
+    issue ||
+    now - bathAt > 15000 ||
+    !control ||
+    control.fault ||
+    !ready ||
+    !since
+  ) {
+    pauseFlow(issue || "Lost verified Nano readings", false);
+    return;
+  }
+  // Wait for the first post-start poll before crediting time.
+  if (bathAt <= job!.lastWrite) return;
+  if (
+    !motor ||
+    motor < 0 ||
+    actual === undefined ||
+    Math.abs(actual - c.target) > 0.101
+  ) {
+    pauseFlow("Check motor and bath setpoint", false);
+    return;
+  }
+  const event = clock.sample({
+    now,
+    coreAt: tracker.at,
+    bathAt,
+    bath: water,
+    core:
+      connected &&
+      tracker.usable &&
+      tracker.at === last &&
+      latest?.core === c.sensor
+        ? tracker.value
+        : undefined,
+  });
+  if (event) holdEvent(c, event.message, event.alarm);
+  if (latest?.low && !lowReported) {
+    lowReported = true;
+    holdEvent(c, "Probe battery low. Monitoring may stop.", true);
+  }
+  if (now - lastCheckpoint >= 10000) {
+    lastCheckpoint = now;
+    if (
+      !ui.save("long", c) &&
+      !c.events.some((e) => e.includes("Storage unavailable"))
+    )
+      holdEvent(
+        c,
+        "Storage unavailable. Keep this page open. Progress may be lost.",
+        true,
+      );
+  }
+  if (now - lastLogged >= 60000) {
+    lastLogged = now;
+    logRow(clock.status);
+  }
+}
+function enableAlarm() {
+  if (window.AudioContext) {
+    audio ??= new AudioContext();
+    void audio.resume();
+  }
+}
+function startLong() {
+  if (
+    !long.selected ||
+    !renderLong() ||
+    job ||
+    !control ||
+    (!interrupted && pauseReason)
+  )
+    return;
+  const t = interrupted?.target ?? long.target;
+  const hours = interrupted?.hours ?? field("holdHours").valueAsNumber;
+  const pin = holdPin();
+  const running = !!since;
+  if (
+    !mock &&
+    !confirm(
+      (running ? "Monitor the running Nano" : "Start the Nano") +
+        " at " +
+        scale.format(t) +
+        " for " +
+        hours +
+        " verified hours on T" +
+        (pin + 1) +
+        "? The Nano will keep holding until stopped. Keep the phone powered and this page visible. Check the water and remove any Nano timer.",
+    )
+  )
+    return;
+  if (!renderLong() || pin !== holdPin() || running !== !!since) {
+    warn("Readings expired. Check the devices and try again.");
+    return;
+  }
+  enableAlarm();
+  const now = Date.now();
+  const data: Checkpoint = interrupted ?? {
+    target: t,
+    hours,
+    nano: deviceId,
+    probe: probeId,
+    sensor: pin,
+    verified: 0,
+    started: now,
+    bathReady: false,
+    reached: false,
+    completed: false,
+    events: [],
+  };
+  const j: Job = {
+    cfg: { target: t, boost: 0, cooling: 0, cut: "cross-cut-shank" },
+    set: t,
+    stage: "Hold",
+    feedback: session(),
+    start: now,
+    lastStep: 0,
+    lastWrite: now,
+    notice: "",
+    cal: "",
+    hold: new HoldClock(data, now),
+  };
+  if (!lockCore(j, pin)) return;
+  job = j;
+  const resume = !!interrupted;
+  interrupted = undefined;
+  lowReported = false;
+  lastCheckpoint = lastLogged = now;
+  resumeTarget = null;
+  pauseReason = "";
+  ui.start(
+    "Long cook · Cross-cut beef shank · " +
+      scale.format(t) +
+      " · " +
+      hours +
+      " h" +
+      (resume ? " · Resumed" : ""),
+  );
+  holdEvent(
+    data,
+    resume
+      ? "Monitoring resumed. Gap excluded."
+      : running
+        ? "Monitoring running bath"
+        : "Start requested",
+  );
+  void lock();
+  if (!running) void write(j, true);
+  render();
+  field("longPanel").scrollIntoView({ block: "start" });
+}
+field("holdStart").onclick = startLong;
+field("holdClear").onclick = () => {
+  if (
+    !interrupted ||
+    job ||
+    !confirm(
+      "Archive this timer? This does not stop the Nano. Check the cooker before leaving.",
+    )
+  )
+    return;
+  endSession("Archived");
+  render();
+};
+field("testAlert").onclick = async () => {
+  enableAlarm();
+  await audio?.resume().catch(() => {});
+  warn("Test alarm. No commands sent.");
+};
+for (const name of ["speedMode", "longMode"])
+  field(name).onclick = () => {
+    if (field(name).disabled) return;
+    long.showLong(name === "longMode");
+    render();
+  };
+
 function setupFlow() {
   let manualTarget = 55,
     cookTarget = target;
@@ -2142,6 +2448,14 @@ function setupFlow() {
       persist(active);
       pauseReason = "Interrupted session";
     }
+    ui.tab("cook");
+  }
+  const saved = ui.get<Checkpoint | null>("long", null);
+  if (!stopPending && !prior && !recover && saved && validCheckpoint(saved)) {
+    interrupted = saved;
+    pauseReason = "Monitoring interrupted by reload";
+    saved.events.push(new Date().toLocaleString() + " · " + pauseReason);
+    long.showLong(true);
     ui.tab("cook");
   }
   field("resumeButton").onclick = () => {
@@ -2328,6 +2642,13 @@ void loadPair();
 edit();
 if (mock) {
   const params = new URLSearchParams(location.search);
+  if (params.get("long") === "1" && !pauseReason && !recover && !stopPending) {
+    long.showLong(true);
+    ui.tab("cook");
+    requestAnimationFrame(() =>
+      field("cookModes").scrollIntoView({ block: "start" }),
+    );
+  }
   if (params.get("bath") === "1" || params.get("fan") === "1") {
     void import("./sim/comparison").then(({ comparison }) => {
       redrawComparison = comparison(() => scale);
@@ -2440,7 +2761,12 @@ setInterval(() => {
   plot(f, water, core, actual);
 }, 1000);
 setInterval(() => {
-  if (guide.keepAwake() && !wake) void lock();
+  if (lastAlert && dialog.open && Date.now() - lastAlert >= 30000) {
+    lastAlert = Date.now();
+    ring();
+  }
+  if (!dialog.open) lastAlert = 0;
+  if ((guide.keepAwake() || job?.hold) && !wake) void lock();
   else if (!guide.keepAwake() && !since && !job && wake) void wake.release();
   tick();
 }, 1000);

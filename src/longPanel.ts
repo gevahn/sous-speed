@@ -1,0 +1,196 @@
+import {
+  duration,
+  tolerance,
+  validHold,
+  type Checkpoint,
+  type HoldClock,
+} from "./control/longCook";
+import { celsius, type Temperature } from "./temperature";
+
+const field = (id: string) => document.getElementById(id) as HTMLInputElement;
+function text(id: string, v: string) {
+  const e = field(id);
+  if (e.textContent !== v) e.textContent = v;
+}
+export function longPanel() {
+  let selected = false;
+  let target = celsius(155);
+  let currentScale: Temperature;
+  function edit(scale: Temperature) {
+    currentScale = scale;
+    field("holdTarget").value = Number.isFinite(target)
+      ? scale.fromC(target).toFixed(1)
+      : "";
+    text("holdUnit", scale.symbol);
+  }
+  field("holdTarget").oninput = () => {
+    target = currentScale.toC(field("holdTarget").valueAsNumber);
+  };
+  function showLong(value: boolean) {
+    selected = value;
+    field("longMode").setAttribute("aria-pressed", String(value));
+    field("speedMode").setAttribute("aria-pressed", String(!value));
+    field("longPanel").hidden = !value;
+    field("speedPanel").hidden = value;
+  }
+  function render(
+    d: Temperature,
+    clock: HoldClock | undefined,
+    paused: Checkpoint | undefined,
+    inputs: {
+      busy: boolean;
+      blocked: boolean;
+      good: boolean;
+      fresh: boolean;
+      water?: number;
+      core?: number;
+      motor?: number;
+      running: boolean;
+      actual?: number;
+      choice: number;
+      matching: boolean;
+      low: boolean;
+      reason: string;
+      awake: boolean;
+    },
+  ) {
+    const i = inputs;
+    const c = clock?.data ?? paused;
+    const t = c?.target ?? target;
+    const hours = c?.hours ?? field("holdHours").valueAsNumber;
+    const pin = c?.sensor ?? i.choice;
+    field("longMode").disabled = field("speedMode").disabled = i.blocked || !!c;
+    if (!selected) return;
+    if (currentScale !== d) edit(d);
+    field("holdSetup").hidden = !!c;
+    field("testAlert").hidden = !!c;
+    field("holdProgress").hidden = !c;
+    field("holdStart").hidden = !!clock;
+    field("holdClear").hidden = !paused;
+    field("holdClear").disabled = i.busy;
+    field("holdHistory").hidden = !c;
+    const fmt = (v?: number) => (v === undefined ? "—" : d.format(v));
+    const phase = clock
+      ? c?.completed
+        ? "Holding"
+        : c?.reached
+          ? "Monitoring"
+          : "Warming"
+      : paused
+        ? "Paused"
+        : "Setup";
+    text("holdPhase", phase);
+    if (c) {
+      text("holdWater", fmt(i.water));
+      text("holdCore", fmt(i.core));
+      text("holdPin", "Locked T" + (pin + 1));
+      text("heldTime", duration(c.verified));
+      field("heldBar").value = String(
+        Math.min(1, c.verified / (hours * 3600000)),
+      );
+      text(
+        "holdRemaining",
+        c.completed
+          ? "Goal reached · Hold until Stop"
+          : duration(hours * 3600000 - c.verified) + " remaining",
+      );
+      text(
+        "holdTotal",
+        "Elapsed " +
+          duration(Date.now() - c.started) +
+          " · Goal " +
+          hours +
+          " h at " +
+          fmt(t),
+      );
+      const events = field("holdEvents");
+      if (
+        events.firstElementChild?.textContent !== c.events.at(-1) ||
+        events.childElementCount !== c.events.length
+      ) {
+        events.replaceChildren(
+          ...c.events
+            .slice()
+            .reverse()
+            .map((v) => {
+              const li = document.createElement("li");
+              li.textContent = v;
+              return li;
+            }),
+        );
+      }
+    }
+    const valid = validHold(t, hours);
+    text(
+      "holdRules",
+      valid
+        ? "Constant bath. Count only when both core and bath are within ±" +
+            d.difference(tolerance) +
+            " of " +
+            fmt(t) +
+            ". Alert at " +
+            hours +
+            " h and keep holding."
+        : "Choose " +
+            fmt(celsius(145)) +
+            "–" +
+            fmt(celsius(180)) +
+            " and 0.25–72 h in quarter hours.",
+    );
+    const reason = !valid
+      ? "Check the target and duration."
+      : !i.matching
+        ? "Reconnect the original Nano and probe."
+        : !i.good
+          ? "Connect the Nano and verify its bath reading."
+          : !i.fresh || pin < 0
+            ? "Insert the probe and select a valid in-meat sensor."
+            : i.motor === undefined || i.running !== i.motor > 0
+              ? "Waiting for motor status."
+              : paused && !i.running
+                ? "Nano is idle. Inspect the interruption before restarting at the cooker."
+                : i.running &&
+                    (i.actual === undefined || Math.abs(i.actual - t) > 0.101)
+                  ? "Running at " +
+                    fmt(i.actual) +
+                    ". Match the target on the Nano or stop it first."
+                  : "";
+    field("holdStart").disabled = !!reason || i.busy;
+    text(
+      "holdStart",
+      (paused
+        ? "Resume monitoring"
+        : i.running
+          ? "Monitor running bath"
+          : "Start long cook") + (pin >= 0 ? " · T" + (pin + 1) : ""),
+    );
+    text(
+      "holdStatus",
+      clock
+        ? clock.status +
+            (i.low ? " · Probe battery low" : "") +
+            (i.awake ? "" : " · Keep screen awake manually")
+        : (paused ? i.reason + " · Gap excluded. " : "") +
+            (reason ||
+              "Lock T" +
+                (pin + 1) +
+                " at " +
+                fmt(i.core) +
+                ". " +
+                (i.running
+                  ? "No heater changes."
+                  : "Check that the Nano timer is cleared.")),
+    );
+    return !reason && !i.busy;
+  }
+  return {
+    get selected() {
+      return selected;
+    },
+    get target() {
+      return target;
+    },
+    showLong,
+    render,
+  };
+}
