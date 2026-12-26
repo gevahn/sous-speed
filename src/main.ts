@@ -28,10 +28,13 @@ import {
 const el = (id: string) => document.getElementById(id)!;
 const input = (id: string) => el(id) as HTMLInputElement;
 const show = (id: string, t: string) => (el(id).textContent = t);
+const build = import.meta.env.VITE_BUILD_NUMBER;
+const version = build ? `v${build}` : "dev";
+show("version", version);
 const mock = new URLSearchParams(location.search).get("mock") === "1";
 const ui = panes(mock);
 const field = ui.field;
-const lines: string[] = [],
+const lines: string[] = [`Sous Speed ${version}`],
   pre = document.querySelector("pre")!;
 let asyncCount = 0;
 function log(channel: string, b = new Uint8Array() as Uint8Array) {

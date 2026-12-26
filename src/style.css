@@ -38,6 +38,21 @@ nav {
   letter-spacing: -1px;
   gap: 10px;
 }
+#version {
+  color: #676c65;
+  font: 600 12px Arial, sans-serif;
+  letter-spacing: normal;
+  margin-left: -4px;
+}
+@media (max-width: 360px) {
+  nav {
+    gap: 6px;
+    font-size: 20px;
+  }
+  nav .switch button {
+    padding-inline: 10px;
+  }
+}
 .switch {
   margin-left: auto;
   background: #efefe9;
