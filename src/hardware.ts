@@ -546,6 +546,7 @@ export function hardware(
     frame,
     interrupt,
     complete,
+    inProgress: () => active || tracking,
     status: (s: string) => {
       msg = s;
       text("testStatus", s);

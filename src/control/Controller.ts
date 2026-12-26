@@ -22,6 +22,7 @@ export type Setup = {
   boost: number;
   cooling: number;
   steak?: boolean;
+  calibration?: boolean;
   cut?: string;
   diffusivity?: number;
 };

@@ -196,6 +196,7 @@ async function stop() {
   const c = control;
   if (!c || stopping) return;
   bench?.abort();
+  const wasCalibrating = !!job?.cal;
   const pending = job?.auto ? job.cfg : recover;
   endSession("Stopped");
   if (pending) persist(pending);
@@ -206,9 +207,14 @@ async function stop() {
     if (control === c) {
       persist(null);
       running(false);
+      if (wasCalibrating)
+        cooldownResult =
+          (cooldownResult || "Calibration cancelled.") +
+          " Stop acknowledged. Check the Nano.";
       show("info", "Stop acknowledged. Confirm on the cooker.");
     }
   } catch {
+    if (wasCalibrating) cooldownResult += " Stop unconfirmed. Check the Nano.";
     warn("Stop unconfirmed.");
   } finally {
     stopping = false;
@@ -701,7 +707,7 @@ pre.parentElement!.addEventListener("toggle", () => log("Diagnostics"));
 document.onvisibilitychange = () => {
   if (document.hidden) {
     guide.interrupt("Page hidden.");
-    if (bench) {
+    if (bench || job?.cal) {
       log("App Stop requested · page hidden");
       void stop();
     }
@@ -929,6 +935,118 @@ function eligible() {
       field("review").checked)
   );
 }
+let cooldownResult = "";
+function setupName() {
+  const name = field("name").value.trim();
+  if (name) return name;
+  const base = [
+    field("container").value.trim(),
+    field("volume").value + " L",
+    field("lid").checked ? "lid" : "open",
+    field("sleeve").checked ? "sleeve" : "",
+    field("fan").checked ? "fan" : "",
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  let candidate = base;
+  for (let i = 2; Object.hasOwn(ui.pots, candidate); i++)
+    candidate = base + " (" + i + ")";
+  return candidate;
+}
+function potIssues() {
+  const issues: string[] = [];
+  if (job) issues.push("End the current session first.");
+  else if (guide.inProgress())
+    issues.push("Finish or cancel the hardware check in progress.");
+  else if (stopping) issues.push("Waiting for the Nano to stop.");
+  else if (restoring || recover)
+    issues.push("Resolve the interrupted session above before calibrating.");
+  else if (busy) issues.push("Waiting for the current Nano command.");
+  if (!control)
+    issues.push(
+      input("nano").disabled
+        ? "Connecting to the Nano…"
+        : "Connect the Nano to read the bath.",
+    );
+  else if (control.fault)
+    issues.push("Nano fault. Check the cooker and its water level.");
+  else if (control.nano.needsScale)
+    issues.push("Match the current water reading to the Nano display.");
+  else if (!ready || water === undefined || Date.now() - bathAt > 15000)
+    issues.push("Waiting for a verified bath reading and setpoint.");
+  else if (motor === undefined)
+    issues.push("Waiting for a motor speed reading.");
+  else if (!stopping && (since || motor !== 0))
+    issues.push("Stop the Nano and wait for an idle motor reading.");
+  if (!field("container").value.trim())
+    issues.push("Enter a container description.");
+  if (!field("volume").value || !field("volume").validity.valid)
+    issues.push("Enter 6–12 L of water.");
+  if (field("name").value.trim() in Object.prototype)
+    issues.push("Choose another setup name.");
+  return issues;
+}
+function renderCooldown() {
+  const j = job;
+  const active = !!j?.cal;
+  field("heat").hidden = active;
+  field("abort").hidden = !active;
+  field("coolProgress").hidden = !active;
+  field("potConnect").hidden = active || !!control || input("nano").disabled;
+  field("potVerify").hidden = active || !control?.nano.needsScale;
+  field("potStop").hidden =
+    !!j || !control || stopping || busy || !(since || motor);
+  if (active) {
+    show("coolPhase", j.stage === "Preheat" ? "Heating" : "Measuring");
+    const bath = water === undefined ? "—" : scale.format(water);
+    const bar = el("coolProgress") as HTMLProgressElement;
+    if (j.stage === "Preheat") {
+      bar.removeAttribute("value");
+      show(
+        "fit",
+        "Bath " +
+          bath +
+          " · Heating to " +
+          scale.format(celsius(145)) +
+          ". Cooldown starts automatically.",
+      );
+    } else {
+      bar.value =
+        water === undefined
+          ? 0
+          : Math.max(0, Math.min(100, (145 - fahrenheit(water)) * 5));
+      const rate = -slope(coolPoints) * 108;
+      show(
+        "fit",
+        "Bath " +
+          bath +
+          " · Cooling to " +
+          scale.format(celsius(125)) +
+          " · " +
+          coolPoints.length +
+          " samples" +
+          (coolPoints.length >= 3 && rate > 0 ? " · " + scale.rate(rate) : ""),
+      );
+    }
+    return;
+  }
+  const issues = potIssues();
+  field("name").placeholder = field("name").value.trim()
+    ? "Automatic"
+    : setupName();
+  field("heat").disabled = issues.length > 0;
+  show("coolPhase", issues.length ? "Setup" : "Ready");
+  const text = issues.length
+    ? issues.join(" ")
+    : "Ready · " +
+      (Object.hasOwn(ui.pots, setupName()) ? "Replace " : "Save as ") +
+      setupName();
+  const message =
+    cooldownResult && !issues.length
+      ? cooldownResult
+      : [cooldownResult, text].filter(Boolean).join(" ");
+  if (field("fit").textContent !== message) show("fit", message);
+}
 function renderFlow() {
   const j = job,
     cfg = j?.cfg ?? config(),
@@ -1135,20 +1253,7 @@ function renderFlow() {
       ? "Review this pot’s shadow CSV under Logs and compare it with the model."
       : "To enable review, select a calibrated pot in Cook and finish a shadow run through Hold with at least two minutes of tracking.",
   );
-  field("heat").hidden = !!j?.cal;
-  field("heat").disabled =
-    !good ||
-    !!j ||
-    !!since ||
-    !field("name").value.trim() ||
-    !field("container").value.trim() ||
-    !field("volume").value ||
-    !field("volume").validity.valid ||
-    (!mock && !guide.complete());
-  field("abort").hidden = !j?.cal;
-  field("cool").hidden = !j?.cal || j.stage !== "Preheat";
-  field("cool").disabled =
-    !good || water === undefined || water < celsius(144.5);
+  renderCooldown();
   const reviewKey = approvalKey();
   if (field("review").dataset.key !== reviewKey) {
     field("review").dataset.key = reviewKey;
@@ -1156,17 +1261,6 @@ function renderFlow() {
   }
   field("review").disabled =
     !guide.complete() || !pot || ui.get("shadow", "") !== approvalKey();
-  if (!j?.cal)
-    show(
-      "fit",
-      !mock && !guide.complete()
-        ? "Finish the guided hardware tests to enable heating."
-        : !field("name").value.trim()
-          ? "Enter a name and connect an idle Nano."
-          : field("fit").textContent?.startsWith("Saved")
-            ? field("fit").textContent!
-            : "Ready when the cooker is connected and idle.",
-    );
   guide.refresh();
   field("resume").hidden = !pauseReason && !recover;
   show(
@@ -1247,12 +1341,9 @@ function begin(cal = "", resume = false) {
   if (!cal && food.current().protein === "Chicken" && target < celsius(165))
     return;
   if (!cal && auto && !eligible()) return;
-  if (cal && cal in Object.prototype) {
-    show("fit", "Choose another pot name");
-    return;
-  }
+  if (cal && (potIssues().length || document.hidden)) return;
   const cfg = cal
-    ? { target: celsius(120), boost: 25, cooling: 0.3 }
+    ? { target: celsius(120), boost: 25, cooling: 0.3, calibration: true }
     : config();
   const set = resume
     ? cfg.target
@@ -1266,7 +1357,9 @@ function begin(cal = "", resume = false) {
       (resume
         ? "Resume at final target only"
         : cal
-          ? "Start supervised plain-water calibration"
+          ? "Start supervised plain-water calibration for " +
+            cal +
+            (Object.hasOwn(ui.pots, cal) ? " and replace its saved curve" : "")
           : "Start automatic feedback control") +
         "? Initial " +
         temp(set) +
@@ -1274,7 +1367,12 @@ function begin(cal = "", resume = false) {
         ", final " +
         temp(cfg.target) +
         unit() +
-        ". Stay nearby. If the page closes, the Nano may keep heating.",
+        (cal
+          ? ". The app will lower the setpoint automatically, measure to " +
+            scale.format(celsius(125)) +
+            " and request Stop."
+          : ".") +
+        " Stay nearby. If the page closes, the Nano may keep heating.",
     )
   )
     return;
@@ -1307,8 +1405,8 @@ function begin(cal = "", resume = false) {
     ui.save("active", cfg);
     ui.save("resumeFood", cal ? null : cfg);
     ui.save("device", deviceId);
-    ui.save("resumeTarget", cfg.target);
-    resumeTarget = cfg.target;
+    resumeTarget = cal ? null : cfg.target;
+    ui.save("resumeTarget", resumeTarget);
   }
   ui.start(
     cal
@@ -1321,11 +1419,7 @@ function begin(cal = "", resume = false) {
           temp(cfg.target) +
           unit(),
   );
-  if (cal)
-    show(
-      "fit",
-      `Heating to ${scale.format(celsius(145))}. When ready, tap Lower to start measurement.`,
-    );
+  if (cal) cooldownResult = "";
   if (auto) void write(j, !since);
   else {
     logRow(j.stage);
@@ -1347,28 +1441,44 @@ function tick() {
     document.hidden,
   );
   if (issue || now - bathAt > 15000) {
+    if (j.cal) {
+      void stop();
+      warn(
+        (issue || "Bath readings stale") +
+          ". Calibration stopped. Verify the cooker.",
+      );
+      return;
+    }
     pauseFlow(issue || "Bath readings stale", true);
     return;
   }
   if (j.cal) {
+    // Only advance on a complete poll after the verified start or setpoint write.
     if (
-      j.stage === "Hold" &&
-      water !== undefined &&
-      !busy &&
-      coolPoints.at(-1)?.[0] !== bathAt / 1000
-    ) {
+      busy ||
+      reading ||
+      !ready ||
+      water === undefined ||
+      bathAt <= j.lastWrite
+    )
+      return;
+    if (!motor || motor < 0) {
+      void stop();
+      warn("Calibration lost the motor reading. Stop requested.");
+      return;
+    }
+    if (j.stage === "Preheat") {
+      if (Math.abs(water - celsius(145)) <= 0.5 / 1.8) {
+        j.stage = "Hold";
+        j.set = j.cfg.target;
+        coolPoints.push([bathAt / 1000, water]);
+        void write(j);
+      }
+      return;
+    }
+    if (j.stage === "Hold" && coolPoints.at(-1)?.[0] !== bathAt / 1000) {
       coolPoints.push([bathAt / 1000, water]);
       const rate = -slope(coolPoints) * 108;
-      show(
-        "fit",
-        "Cooling · " +
-          temp(water) +
-          unit() +
-          " · " +
-          coolPoints.length +
-          " samples · " +
-          scale.rate(rate),
-      );
       if (water <= celsius(125)) {
         if (coolPoints.length >= 8 && rate > 0 && Number.isFinite(rate)) {
           const curveFit = curve(coolPoints);
@@ -1385,7 +1495,14 @@ function tick() {
             sleeve: field("sleeve").checked,
             fan: field("fan").checked,
           });
-          show("fit", "Saved " + scale.rate(rate) + " for " + j.cal);
+          cooldownResult =
+            "Saved " +
+            j.cal +
+            " · " +
+            scale.rate(curveFit.rate) +
+            " at " +
+            scale.format(celsius(130)) +
+            ".";
         } else warn("Insufficient cooldown measurements. Repeat the test.");
         void stop();
       }
@@ -1510,6 +1627,7 @@ function setupFlow() {
   const prior =
     active ?? (pauseReason ? ui.get<Setup | null>("resumeFood", null) : null);
   if (prior) {
+    if (prior.calibration) resumeTarget = null;
     if (prior.cut) {
       food.restore(prior.cut);
       field("boost").value = String(prior.boost || 10);
@@ -1542,13 +1660,16 @@ function setupFlow() {
     }
   };
   field("begin").onclick = () => begin();
-  field("heat").onclick = () => begin(field("name").value.trim());
-  field("cool").onclick = () => {
-    if (job?.cal) {
-      job.stage = "Hold";
-      job.set = job.cfg.target;
-      void write(job);
-    }
+  el("cooldown").addEventListener("input", () => {
+    cooldownResult = "";
+  });
+  field("potConnect").onclick = () => field("nano").click();
+  field("potVerify").onclick = () =>
+    field("scaleCard").scrollIntoView({ block: "center" });
+  field("potStop").onclick = () => void stop();
+  field("heat").onclick = () => {
+    renderCooldown();
+    if (!field("heat").disabled) begin(setupName());
   };
   field("abort").onclick = () => void stop();
   field("finish").onclick = () =>

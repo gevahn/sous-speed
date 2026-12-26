@@ -3,6 +3,7 @@ import { NanoClient } from "./ble/NanoClient";
 import { Cmd, integer } from "./protocol/nano";
 import { probe } from "./protocol/probe";
 import {
+  celsius,
   benchLower,
   benchTarget,
   rampTarget,
@@ -32,14 +33,23 @@ it.each([0, 1])(
     expect(temperature("F").format(bath)).toBe("140.0°F");
     expect(temperature("C").format(bath)).toBe("60.0°C");
     expect(temperature("F").difference(1)).toBe("1.8°F");
-    for (const t of [benchTarget, benchLower, benchTarget, rampTarget(20)]) {
+    for (const t of [
+      benchTarget,
+      benchLower,
+      benchTarget,
+      rampTarget(20),
+      celsius(145),
+      celsius(120),
+    ]) {
       await nano.set(t);
       const actual = await nano.target();
       expect(actual).toBeLessThanOrEqual(t + 1e-7);
       expect(t - actual).toBeLessThan(0.101);
     }
     expect(writes).toEqual(
-      unit ? [1400, 1382, 1400, 1360] : [600, 590, 600, 577],
+      unit
+        ? [1400, 1382, 1400, 1360, 1450, 1200]
+        : [600, 590, 600, 577, 627, 488],
     );
   },
 );

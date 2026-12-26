@@ -63,10 +63,19 @@ export function panes(mock: boolean) {
 <details class="evidence"><summary>Steps and recorded results</summary><div id="historySteps"></div><button id="restartGuide">Restart hardware tests</button></details>
 <label>Additional notes (optional)<textarea rows="2" id="notes" placeholder="Firmware, physical observations or unexpected behavior"></textarea></label>
 <button id="report">Download test report</button>
-<h3>Pot cooldown</h3><p>Keep the same lid, water level and pot for future runs. Start with plain water and an idle Nano. <span id="coolTargets"></span> Keep fan and cord away from water. Use a GFCI outlet. Leave the water undisturbed until the fit completes.</p>
-<div class="fields"><label>Setup name<input id="name" maxlength="40" placeholder="Open tub"></label><label>Container<input id="container" maxlength="50" value="12 qt tub"></label><label>Water (L)<input type="number" min="6" max="12" id="volume" value="10"></label></div>
-<div class="options"><label><input id="lid" type="checkbox"> Lid</label><label><input id="sleeve" type="checkbox"> Sleeve</label><label><input id="fan" type="checkbox"> Fan</label></div><button id="heat"></button><button id="cool" hidden></button><button id="abort" hidden>Cancel calibration and stop</button>
-<p id="fit"></p><div id="pots"></div>
+<div id="cooldown">
+<div class="row">Pot cooldown <small id="coolPhase">Setup</small></div>
+<p>Plain water only. This test uses the Nano alone. <span id="coolTargets"></span></p>
+<p>Stay nearby and keep this tab visible. Keep the fan and cord away from water. Use a GFCI outlet. Match the pot, fill and accessories you plan to cook with.</p>
+<div class="fields"><label>Setup name (optional)<input id="name" maxlength="40" placeholder="Automatic"></label><label>Container<input id="container" maxlength="50" value="12 qt tub"></label><label>Water (L)<input type="number" min="6" max="12" id="volume" value="10"></label></div>
+<div class="options"><label><input id="lid" type="checkbox"> Lid</label><label><input id="sleeve" type="checkbox"> Sleeve</label><label><input id="fan" type="checkbox"> Fan</label></div>
+<progress id="coolProgress" aria-label="Pot cooldown progress" max="100" hidden></progress>
+<p id="fit" role="status"></p>
+<button id="potConnect" hidden>Connect Nano</button>
+<button id="potVerify" hidden>Check Nano display</button>
+<button id="potStop" hidden>Stop Nano</button>
+<button id="heat" aria-describedby="fit"></button><button id="abort" hidden>Cancel calibration and stop</button>
+</div><div id="pots"></div>
 <p id="reviewHint"></p><label class="review"><input type="checkbox" id="review">I compared a completed shadow run with the simulation and confirmed the response on this setup.</label>
 </article>
 <article class="pane" id="logs" hidden><div class="row">Session logs</div><p>Stored on this device. CSV temperatures are in °C. Simulation and Bluetooth histories are separate.</p><div id="history"></div></article>`,
@@ -113,9 +122,8 @@ export function panes(mock: boolean) {
       low = d.format(celsius(120));
 
     field("coolTargets").textContent =
-      `Heat to ${heat}, then set ${low} and measure down to ${d.format(celsius(125))}.`;
-    field("heat").textContent = `Heat to ${heat}`;
-    field("cool").textContent = `Lower to ${low} and measure`;
+      `The app heats to ${heat}, lowers the setpoint to ${low}, measures cooling to ${d.format(celsius(125))}, then saves the curve and requests Stop.`;
+    field("heat").textContent = `Start calibration · ${heat}`;
     drawPots();
   }
   function refresh() {

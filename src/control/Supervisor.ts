@@ -35,12 +35,14 @@ export class Supervisor {
       throw Error("Invalid fallback");
     if (!(target >= 0 && target <= celsius(180)))
       throw Error("Target outside limits");
-    const { fault } = await n.readings();
+    const { fault, motor } = await n.readings();
     if (fault) {
       this.fault = true;
       await this.stop();
       throw Error("Check water level and cooker");
     }
+    if (start && cfg?.calibration && motor !== 0)
+      throw new Override("Calibration requires an idle Nano");
     await n.units();
     check();
     const rev = n.revision;

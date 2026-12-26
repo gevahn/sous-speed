@@ -25,11 +25,14 @@ test("calibration and local history", async ({ page }) => {
   await page.click("#heat");
   await expect(page.locator("#state")).toHaveText("Running");
   await page.clock.runFor(160000);
-  await expect(page.locator("#cool")).toBeEnabled();
-  await page.click("#cool");
+  await expect(page.locator("#coolPhase")).toHaveText("Measuring");
+  // The simulated Nano floors commands to tenths of a degree Celsius.
+  await expect(page.locator("#read")).toHaveText("119.8°F");
   await page.clock.runFor(160000);
   await expect(page.locator("#pots")).toContainText("Pot A");
   await expect(page.locator("#state")).toHaveText("Idle");
+  await expect(page.locator("#fit")).toContainText("Saved Pot A");
+  await expect(page.locator("#fit")).toContainText("Stop acknowledged");
   await page.click("[data-page=logs]");
   await expect(page.locator("#history")).toContainText("Pot A");
 });
@@ -145,4 +148,52 @@ test("steak preset selects the planner setup and requires a matching live calibr
   await page.selectOption("#preset", "steak");
   await expect(page.locator("#begin")).toBeDisabled();
   await expect(page.locator("#limits")).toContainText("Calibrate a 10 L");
+});
+
+test("pot calibration explains blockers and runs without probe, checklist or name", async ({
+  page,
+}) => {
+  await open(page);
+  await page.click("#probe");
+  await page.click("[data-page=cal]");
+  await expect(page.locator("#count")).toHaveText("0 / 9");
+  await page.fill("#volume", "5");
+  await expect(page.locator("#heat")).toBeDisabled();
+  await expect(page.locator("#fit")).toContainText("6–12 L");
+  await page.fill("#volume", "10");
+  await page.check("#fan");
+  await page.click("#start");
+  await expect(page.locator("#fit")).toContainText("Stop the Nano");
+  await page.click("#potStop");
+  await page.clock.runFor(2000);
+  await expect(page.locator("#heat")).toBeEnabled();
+  await page.locator("#cooldown").screenshot({ path: "test-results/pot.png" });
+  await page.click("#heat");
+  await page.clock.runFor(320000);
+  await expect(page.locator("#state")).toHaveText("Idle");
+  await expect(page.locator("#pots")).toContainText(
+    "12 qt tub · 10 L · open · fan",
+  );
+  await expect(page.locator("#count")).toHaveText("0 / 9");
+  await expect(page.locator("#review")).toBeDisabled();
+});
+test("pot calibration requests stop on backgrounding", async ({ page }) => {
+  await open(page);
+  await page.click("[data-page=cal]");
+  await page.click("#heat");
+  await expect(page.locator("#state")).toHaveText("Running");
+  await page.evaluate(() => {
+    Object.defineProperty(document, "hidden", { value: true });
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await page.clock.runFor(3000);
+  await expect(page.locator("#state")).toHaveText("Idle");
+  await expect(page.locator("#pots")).toBeEmpty();
+});
+test("disconnected cooldown links to the cooker", async ({ page }) => {
+  await page.goto("/");
+  await page.click("[data-page=cal]");
+  await expect(page.locator("#heat")).toBeDisabled();
+  await expect(page.locator("#fit")).toContainText("Connect the Nano");
+  await expect(page.locator("#potConnect")).toBeVisible();
 });
