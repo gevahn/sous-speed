@@ -407,7 +407,8 @@ dialog::backdrop {
     width: 70%;
   }
 }
-body:has(#state.live) #stop {
+body:has(#state.live) #stop,
+body.stopAvailable #stop {
   position: fixed;
   right: 4%;
   width: min(280px, 92%);
@@ -417,7 +418,8 @@ body:has(#state.live) #stop {
   background: #bc311c;
   color: #fff;
 }
-body:has(#state.live) {
+body:has(#state.live),
+body.stopAvailable {
   padding-bottom: 72px;
 }
 [hidden] {
@@ -1024,4 +1026,88 @@ textarea {
   .mapKey {
     font-size: 12px;
   }
+}
+.grid:has(.control[hidden]) .chart {
+  grid-column: 1/-1;
+}
+body:not(.stopAvailable):not(:has(#state.live)) main > #stop {
+  display: none;
+}
+#cookTarget .step input {
+  width: 55%;
+  text-align: center;
+  font-size: 22px;
+  margin: 0;
+  padding: 7px;
+  font-weight: 600;
+}
+#cookTarget .step {
+  margin-bottom: 8px;
+}
+#cookTarget label {
+  margin-top: 0;
+}
+#cook:has(#recipe[hidden]) #modeInfo {
+  font-weight: 600;
+  color: #126244;
+}
+#cook p:empty {
+  display: none;
+}
+#begin:not(:disabled) {
+  position: sticky;
+  bottom: 10px;
+  z-index: 1;
+  box-shadow: 0 3px 12px #0002;
+}
+#begin,
+#insert,
+#goChecks {
+  min-height: 48px;
+}
+#guide {
+  scroll-margin-bottom: 90px;
+}
+html {
+  scroll-padding-bottom: 85px;
+}
+.livePair {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 18px;
+  justify-content: space-between;
+  padding: 10px 0 14px;
+}
+.livePair b {
+  display: block;
+  font-size: 22px;
+  color: #182f29;
+  font-variant-numeric: tabular-nums;
+}
+#insert,
+#reconnect {
+  width: 100%;
+  margin-bottom: 8px;
+}
+#instruments button {
+  min-height: 44px;
+}
+#instruments article:has(.live) button {
+  background: #f1f2ec;
+  color: #4a504d;
+}
+#tracking button:not([id^="channel"]) {
+  margin-bottom: 6px;
+}
+#begin:not(:disabled) {
+  width: 100%;
+}
+#recipe input,
+#recipe select {
+  scroll-margin-block: 80px;
+}
+#begin[data-summary]::after {
+  content: " · " attr(data-summary);
+  color: #cff1da;
+  font-variant-numeric: tabular-nums;
 }

@@ -9,7 +9,7 @@ import {
 import { NanoClient } from "./ble/NanoClient";
 import { Override, Supervisor } from "./control/Supervisor";
 import { CoreTracker, coreIndex, coldest } from "./control/core";
-import { probe } from "./protocol/probe";
+import { probe, sameProbeSample } from "./protocol/probe";
 import { Cmd, nanoFaults, value } from "./protocol/nano";
 import { celsius, fahrenheit, temperature } from "./temperature";
 import { measuredBath } from "./sim/measuredBath";
@@ -127,7 +127,20 @@ function render() {
       stopping ||
       !!control?.fault ||
       (id === "start" && !!since);
-  for (const id of ["stop", "halt"]) input(id).disabled = !control;
+  for (const id of ["stop", "halt"]) input(id).disabled = !control || stopping;
+  document.body.classList.toggle(
+    "stopAvailable",
+    !!control &&
+      !!(
+        busy ||
+        job ||
+        stopping ||
+        stopPending ||
+        recover ||
+        pauseReason ||
+        control.fault
+      ),
+  );
   renderFlow();
   const gap = last ? (Date.now() - last) / 1000 : 0;
   show(
@@ -197,14 +210,17 @@ async function stop() {
   if (!c || stopping) return;
   bench?.abort();
   const wasCalibrating = !!job?.cal;
-  const pending = job ? job.cfg : recover;
+  // A Stop must supersede any queued recovery setpoint, including after a reload.
+  ui.save("stopPending", deviceId);
+  stopPending = true;
   endSession("Stopped");
-  if (pending) persist(pending);
   stopping = true;
   render();
   try {
     await c.stop();
     if (control === c) {
+      ui.save("stopPending", null);
+      stopPending = false;
       persist(null);
       running(false);
       if (wasCalibrating)
@@ -259,6 +275,14 @@ async function poll() {
     bathAt = Date.now();
     field("scaleCard").hidden = !n.needsScale;
     field("scaleReset").hidden = r.rawDegrees === undefined || n.needsScale;
+    if (n.needsScale) {
+      ready = false;
+      if (job) {
+        if (job.cal) void stop();
+        else pauseFlow("Water units changed. Verify the Nano display.", true);
+        return;
+      }
+    }
     if (n.needsScale && r.rawDegrees !== undefined) {
       ready = false;
       badge(false, "Verify");
@@ -301,7 +325,12 @@ async function poll() {
     ready = true;
     badge(false, "Online");
     progress(false, "");
-    if (recover && !busy) void restoreTarget();
+    if (stopPending && r.motor === 0 && !stopping) {
+      stopPending = false;
+      ui.save("stopPending", null);
+      show("info", "Nano motor is idle.");
+    }
+    if (!stopPending && recover && !busy) void restoreTarget();
   } catch (e) {
     if (c === control && !(e instanceof SensorReadCancelled)) {
       ready = false;
@@ -317,6 +346,55 @@ async function poll() {
     render();
   }
 }
+// Two tabs can share a browser's GATT connection. Only the owning tab may
+// send commands or disconnect the device.
+async function claimDevice(id: string) {
+  if (!navigator.locks) return () => {};
+  return new Promise<() => void>((resolve, reject) => {
+    void navigator.locks
+      .request("sous-speed:" + id, { ifAvailable: true }, (lock) => {
+        if (!lock) {
+          reject(
+            Error(
+              "Device in use. Disconnect it in the other Sous Speed tab first.",
+            ),
+          );
+          return;
+        }
+        return new Promise<void>((release) => resolve(release));
+      })
+      .catch(reject);
+  });
+}
+let rememberedPair: BluetoothDevice[] | undefined;
+async function loadPair() {
+  if (mock || !navigator.bluetooth?.getDevices) return;
+  try {
+    const devices = await navigator.bluetooth.getDevices();
+    const cooker = devices.find((d) => d.id === ui.get("lastNano", ""));
+    const probe = devices.find((d) => d.id === ui.get("lastProbe", ""));
+    if (cooker && probe && cooker !== probe) {
+      rememberedPair = [cooker, probe];
+      render();
+    }
+  } catch {
+    /* Device pickers remain available. */
+  }
+}
+field("reconnect").onclick = () => {
+  if (
+    !rememberedPair ||
+    control ||
+    connected ||
+    input("nano").disabled ||
+    input("probe").disabled
+  )
+    return;
+  const [n, p] = rememberedPair;
+  field("reconnect").hidden = true;
+  void connect(false, n, 1000, undefined, "direct", true);
+  void connect(true, p, 1000, undefined, "direct", true);
+};
 let lastProbeFrame: Uint8Array | undefined;
 async function connect(
   isProbe: boolean,
@@ -326,7 +404,9 @@ async function connect(
   attempt: ProbeAttempt = isProbe && input("notifyProbe").checked
     ? "notify"
     : "direct",
+  recalled = false,
 ) {
+  let release: (() => void) | undefined;
   const id = isProbe ? "probe" : "nano";
   input(id).disabled = true;
   badge(isProbe, "Pairing");
@@ -335,6 +415,7 @@ async function connect(
     log("Probe connection mode · " + attempt);
     if (!known) input("notifyProbe").checked = false;
   }
+  let opened = false;
   let d = known,
     disconnected = false;
   const stage = (s: string) => {
@@ -342,6 +423,7 @@ async function connect(
   };
   function lost() {
     if (disconnected) return;
+    release?.();
     guide.interrupt("Disconnected.");
     if (!isProbe) {
       clearScale();
@@ -386,6 +468,17 @@ async function connect(
   }
   try {
     if (!mock) d ??= await choose(isProbe, input("all").checked);
+    if (
+      d &&
+      d.id === (isProbe ? deviceId : probeId) &&
+      (isProbe
+        ? control || input("nano").disabled
+        : connected || input("probe").disabled)
+    )
+      throw Error(
+        "That device belongs to the other connection. Select the " +
+          (isProbe ? "probe." : "Nano."),
+      );
     if (isProbe && d) {
       if (job?.locked !== undefined && probeId !== d.id)
         throw Error("Reconnect the original probe to keep the locked core.");
@@ -396,10 +489,26 @@ async function connect(
       probeId = d.id;
     }
     if (!isProbe && d) {
-      if (recover && ui.get("device", "") !== d.id)
+      if (
+        (stopPending && ui.get("stopPending", "") !== d.id) ||
+        (recover && ui.get("device", "") !== d.id)
+      )
         throw Error("Reconnect the original Nano. No writes sent.");
       deviceId = d.id;
     }
+    if (d) release = await claimDevice(d.id);
+    if (
+      d &&
+      !isProbe &&
+      recover &&
+      !ui.get("pending", null) &&
+      !ui.get("active", null)
+    ) {
+      throw Error(
+        "The interrupted session was cleared in another tab. Reload before connecting.",
+      );
+    }
+    opened = true;
     d?.addEventListener("gattserverdisconnected", lost, { once: true });
     if (isProbe) {
       if (d)
@@ -409,10 +518,7 @@ async function connect(
             if (disconnected) return;
             if (b.length >= 30) {
               // A new GATT connection can return the previous measurement.
-              if (
-                lastProbeFrame?.length === b.length &&
-                lastProbeFrame.every((v, i) => v === b[i])
-              ) {
+              if (sameProbeSample(lastProbeFrame, b)) {
                 badge(true, "Stale");
                 log(
                   "Probe duplicate after reconnect · waiting for a new measurement",
@@ -460,7 +566,8 @@ async function connect(
               if (s.alerts & 2048 && !(s.previous & 2048)) {
                 control.cancel();
                 control.nano.invalidate();
-                if (job) pauseFlow("Unit change", true);
+                if (job?.cal) void stop();
+                else if (job) pauseFlow("Unit change", true);
                 ready = false;
                 render();
               }
@@ -505,6 +612,7 @@ async function connect(
     }
     if (disconnected) return;
     if (mock && !isProbe) field("loss").onclick = lost;
+    if (d) ui.save(isProbe ? "lastProbe" : "lastNano", d.id);
     log((isProbe ? "Probe" : "Nano") + " link established");
     show(id, "Disconnect");
     plot(f, water, core, actual);
@@ -519,6 +627,7 @@ async function connect(
       if (d) {
         d.removeEventListener("gattserverdisconnected", lost);
         d.gatt?.disconnect();
+        release?.();
       }
       if (isProbe) {
         connected = false;
@@ -529,6 +638,7 @@ async function connect(
       } else {
         control?.cancel();
         control = undefined;
+        motor = undefined;
         ready = false;
         water = actual = undefined;
         running(false);
@@ -539,7 +649,8 @@ async function connect(
   } catch (e) {
     if (disconnected) return;
     d?.removeEventListener("gattserverdisconnected", lost);
-    d?.gatt?.disconnect();
+    if (opened) d?.gatt?.disconnect();
+    release?.();
     const readTimeout =
       isProbe &&
       e instanceof BluetoothTimeout &&
@@ -549,7 +660,7 @@ async function connect(
       // fresh connection to the selected probe, without reopening the picker.
       disconnected = true;
       badge(true, "Retrying");
-      const next = known ? "notify" : "retry";
+      const next = known && !recalled ? "notify" : "retry";
       progress(
         true,
         next === "notify"
@@ -562,7 +673,8 @@ async function connect(
       );
       return;
     }
-    const retrying = known && attempt === "direct" && !readTimeout;
+    const retrying =
+      known && opened && !recalled && attempt === "direct" && !readTimeout;
     if (retrying) lost();
     else if (!disconnected) {
       disconnected = true;
@@ -622,7 +734,23 @@ function resetButton(p: boolean) {
 }
 async function action(id: string) {
   const c = control;
-  if (!c || busy || stopping || !ready) return;
+  if (
+    !c ||
+    !ready ||
+    stopPending ||
+    pauseReason ||
+    c.fault ||
+    c.nano.needsScale ||
+    busy ||
+    stopping ||
+    job ||
+    recover ||
+    restoring ||
+    guide.inProgress() ||
+    document.hidden ||
+    input(id).disabled
+  )
+    return;
   if (
     !mock &&
     (id === "start" || id === "apply") &&
@@ -634,6 +762,11 @@ async function action(id: string) {
     )
   )
     return;
+  if (Date.now() - bathAt > 15000) {
+    void poll();
+    warn("Reading expired. Check the refreshed bath before retrying.");
+    return;
+  }
   busy = true;
   render();
   try {
@@ -689,6 +822,7 @@ for (const id of ["f", "c"])
 input("target").oninput = () => {
   const v = input("target").valueAsNumber;
   target = scale.toC(v);
+  render();
 };
 for (const id of ["plus", "minus"])
   el(id).onclick = () => {
@@ -701,7 +835,7 @@ for (const id of ["plus", "minus"])
       ),
     );
     edit();
-    renderFlow();
+    render();
   };
 el("copy").onclick = async () => {
   try {
@@ -759,7 +893,42 @@ type Job = {
   cal: string;
 };
 let job: Job | undefined;
-let recover = ui.get<Setup | null>("pending", null);
+function validTarget(value: unknown): value is number {
+  return typeof value === "number" && value >= 0 && value <= celsius(180);
+}
+let invalidSession = false;
+function storedSetup(key: string) {
+  const cfg = ui.get<Setup | null>(key, null);
+  if (cfg === null) return null;
+  if (
+    validTarget(cfg.target) &&
+    Number.isFinite(cfg.cooling) &&
+    Number.isFinite(cfg.boost) &&
+    cfg.boost >= 0 &&
+    cfg.boost <= 25 &&
+    (!cfg.calibration || cfg.target === celsius(120))
+  )
+    return cfg;
+  invalidSession = true;
+  return null;
+}
+function storedLock() {
+  const lock = ui.get<{ probeId: string; index: number } | null>(
+    "coreLock",
+    null,
+  );
+  if (
+    lock === null ||
+    (typeof lock.probeId === "string" &&
+      Number.isInteger(lock.index) &&
+      lock.index >= 0 &&
+      lock.index < 6)
+  )
+    return lock;
+  return { probeId: "", index: -1 };
+}
+let stopPending = ui.get<string | null>("stopPending", null) !== null;
+let recover = stopPending ? null : storedSetup("pending");
 let latest: ReturnType<typeof probe> | undefined;
 let tracker = new CoreTracker();
 let deviceId = "",
@@ -836,6 +1005,9 @@ function logRow(state: string) {
     job?.feedback.fit?.source,
     job?.feedback.fit?.good,
     job?.locked === undefined ? "" : job.locked + 1,
+    job && !job.cal && field("thickness").value
+      ? field("thickness").valueAsNumber * 25.4
+      : undefined,
   ]);
   sent = undefined;
   alerts = "";
@@ -860,12 +1032,11 @@ function endSession(reason: string) {
   show("guide", reason);
   renderFlow();
 }
-function override() {
+function override(
+  message = "Nano setpoint changed manually. Confirm before continuing.",
+) {
   if (job) {
-    pauseFlow(
-      "Nano setpoint changed manually. Confirm before continuing.",
-      false,
-    );
+    pauseFlow(message, false);
     persist(null);
     ui.save("active", null);
   }
@@ -914,7 +1085,11 @@ async function restoreTarget() {
 }
 const food = foodControls((c) => {
   if (job || busy || stopping || restoring || recover) return;
-  if (steakProfile()) field("preset").value = "standard";
+  if (steakProfile()) {
+    field("preset").value = "standard";
+    field("thickness").value = "";
+    field("boost").value = "10";
+  }
   target = c;
   edit();
   renderFlow();
@@ -969,8 +1144,12 @@ function setupName() {
 function potIssues() {
   const issues: string[] = [];
   if (job) issues.push("End the current session first.");
+  else if (pauseReason)
+    issues.push("Tap Stop to clear the paused session first.");
   else if (guide.inProgress())
     issues.push("Finish or cancel the hardware check in progress.");
+  else if (stopPending)
+    issues.push("Stop unconfirmed. Check the Nano and retry Stop.");
   else if (stopping) issues.push("Waiting for the Nano to stop.");
   else if (restoring || recover)
     issues.push("Resolve the interrupted session above before calibrating.");
@@ -1163,6 +1342,12 @@ function renderDiagram() {
   );
 }
 function renderFlow() {
+  field("reconnect").hidden =
+    !rememberedPair ||
+    !!control ||
+    connected ||
+    input("nano").disabled ||
+    input("probe").disabled;
   renderDiagram();
   const j = job,
     cfg = j?.cfg ?? config(),
@@ -1171,16 +1356,55 @@ function renderFlow() {
   food.render(scale, target);
   const chicken = food.current().protein === "Chicken";
   const matched = !!pot && (!steak || matchingBath());
-  field("autoSetup").hidden = !!j || eligible();
+  field("recipe").hidden = !!j || !!pauseReason || !!recover;
+  field("tracking").hidden = !j || !!j.cal;
+  field("autoSetup").hidden =
+    !!j ||
+    mock ||
+    (eligible() && !!control && !control.nano.needsScale && connected);
+  const next = !control
+    ? "nano"
+    : control.nano.needsScale
+      ? "scaleCard"
+      : !connected
+        ? "probe"
+        : !guide.complete()
+          ? "wizard"
+          : !pot && Object.keys(ui.pots).length && !steak
+            ? "pot"
+            : "cooldown";
+  field("goChecks").dataset.next = next;
+  field("goChecks").disabled =
+    (next === "nano" || next === "probe") && field(next).disabled;
+  show(
+    "goChecks",
+    field("goChecks").disabled
+      ? "Connecting…"
+      : {
+          nano: "Connect cooker",
+          scaleCard: "Match Nano display",
+          probe: "Connect probe",
+          wizard: "Continue hardware checks",
+          pot: "Choose saved pot",
+          cooldown: "Calibrate pot",
+        }[next],
+  );
   show(
     "modeInfo",
     j?.cal
       ? "Pot calibration active."
       : j
-        ? "Automatic control active. The app sends setpoints to the Nano."
-        : "After you confirm Start, the app starts the Nano and adjusts its setpoint. Stay nearby and keep this page visible.",
+        ? food.current().name +
+          " · Target " +
+          scale.format(j.cfg.target) +
+          " · Nano " +
+          (actual === undefined ? "—" : scale.format(actual))
+        : "Keep this page visible. Stay nearby while the app adjusts the Nano.",
   );
   const missing = [];
+  if (next === "nano") missing.push("Connect the Nano to check the bath.");
+  if (next === "probe")
+    missing.push("Connect the thermometer to check the core.");
   if (!guide.complete())
     missing.push(
       "Complete the hardware checks with this Nano and probe connected.",
@@ -1203,8 +1427,15 @@ function renderFlow() {
           : "This preset requires an open tub with the fan on. Select a matching calibration."),
     );
 
-  const blocked = busy || stopping || restoring || !!recover;
-  const good = ready && !!control && !control.fault && !blocked;
+  const blocked = busy || stopping || stopPending || restoring || !!recover;
+  const good =
+    ready &&
+    !!control &&
+    !control.fault &&
+    !control.nano.needsScale &&
+    !blocked &&
+    !guide.inProgress() &&
+    Date.now() - bathAt <= 15000;
   const fresh =
     connected &&
     !!latest &&
@@ -1220,8 +1451,9 @@ function renderFlow() {
     field("litres").valueAsNumber >= 6 &&
     (!field("thickness").value || field("thickness").validity.valid) &&
     field("litres").valueAsNumber <= 12;
-  const reason =
-    chicken && cfg.target < celsius(165)
+  const reason = pauseReason
+    ? "Resume at target or tap Stop to reset before a new cook."
+    : chicken && cfg.target < celsius(165)
       ? "Choose a chicken target of at least " +
         scale.format(celsius(165)) +
         "."
@@ -1235,19 +1467,25 @@ function renderFlow() {
               ? "Connect the Nano and wait for a verified reading."
               : !fresh
                 ? "Connect and insert the probe. Waiting for a valid normal reading."
-                : since
-                  ? "Stop the current run before starting automatic control."
-                  : "";
+                : since || motor !== 0
+                  ? "Wait for an idle Nano before starting automatic control."
+                  : tracker.value! >= cfg.target
+                    ? "Core already at or above target. Check probe placement and target."
+                    : "";
   show(
     "limits",
-    (pot || (steak && mock)
-      ? scale.rate(cfg.cooling)
-      : "Slow cooling assumed") +
-      " · Initial setpoint " +
-      temp(cap(cfg)) +
-      unit() +
-      ". " +
-      (!j ? reason : ""),
+    j
+      ? ""
+      : !Number.isFinite(target)
+        ? reason
+        : (pot || (steak && mock)
+            ? scale.rate(cfg.cooling)
+            : "Slow cooling assumed") +
+          " · Initial setpoint " +
+          temp(cap(cfg)) +
+          unit() +
+          ". " +
+          (!j ? reason : ""),
   );
   const fit = j?.feedback.fit;
   const boost = Number(field("boost").value);
@@ -1337,12 +1575,17 @@ function renderFlow() {
   show("phase", j?.stage ?? (pauseReason ? "Paused" : "Idle"));
   show("suggest", j ? temp(j.set) + unit() : "—");
   field("begin").disabled = !!reason;
-  field("begin").hidden = !!j;
+  field("begin").hidden = !!j || !!pauseReason || !!recover;
+  if (!reason) field("begin").dataset.summary = scale.format(cfg.target);
+  else delete field("begin").dataset.summary;
   field("dial").hidden = !mock || !j || !!j.cal;
   field("dial").disabled = blocked;
   field("insert").hidden = !j || !!j.cal || j.stage !== "Preheat";
   const hasChannel = renderCore(j);
+  const tooHot =
+    j && latest && latest.t[j.preferred ?? latest.core] >= j.cfg.target;
   field("insert").disabled =
+    !!tooHot ||
     !hasChannel ||
     !fresh ||
     !good ||
@@ -1350,7 +1593,6 @@ function renderFlow() {
     water === undefined ||
     !j ||
     Math.abs(water - j.set) > 0.4;
-  field("finish").hidden = !j || !!j.cal;
   for (const id of [
     "protein",
     "cut",
@@ -1370,26 +1612,32 @@ function renderFlow() {
     "plus",
     "target",
   ])
-    field(id).disabled = !!j || blocked;
+    field(id).disabled = !!j || blocked || !!pauseReason;
   if (!activeSlider) field("boost").disabled = true;
   if (pot) field("litres").disabled = true;
-  if (steak)
+  if (steak && !field("cook").hidden)
     for (const id of ["target", "minus", "plus", "litres", "thickness"])
       field(id).disabled = true;
-  if (j || blocked)
-    for (const id of ["apply", "start", "timer"]) field(id).disabled = true;
+  if (j || blocked || guide.inProgress() || pauseReason)
+    for (const id of ["apply", "start", "timer", "check"])
+      field(id).disabled = true;
+  if (!(target >= 0 && target <= celsius(180))) {
+    field("apply").disabled = field("start").disabled = true;
+  }
   renderCooldown();
   guide.refresh();
-  field("resume").hidden = !pauseReason && !recover;
+  field("resume").hidden = !pauseReason && !recover && !stopPending;
   show(
     "resume",
-    (pauseReason || "Interrupted session") +
-      (recover
-        ? " · Reconnect the same Nano to restore " +
-          temp(recover.target) +
-          unit() +
-          ". Check its physical controls."
-        : " · Control paused. Check the cooker. Resume at target only, or stop to reset."),
+    stopPending
+      ? "Stop unconfirmed. Check the original Nano and retry Stop."
+      : (pauseReason || "Interrupted session") +
+          (recover
+            ? " · Reconnect the same Nano to restore " +
+              temp(recover.target) +
+              unit() +
+              ". Check its physical controls."
+            : " · Control paused. Check the cooker. Resume at target only, or stop to reset."),
   );
   field("resumeButton").hidden =
     !pauseReason ||
@@ -1397,10 +1645,7 @@ function renderFlow() {
     resumeTarget === null ||
     !eligible() ||
     deviceId !== ui.get("device", "");
-  const savedLock = ui.get<{ probeId: string; index: number } | null>(
-    "coreLock",
-    null,
-  );
+  const savedLock = storedLock();
   const needsOriginal =
     savedLock &&
     (probeId !== savedLock.probeId ||
@@ -1416,14 +1661,18 @@ function renderFlow() {
         : "Resume at target · Locked T" + (savedLock.index + 1),
     );
   if (j && !j.cal) {
+    show("liveBath", temp(water) + unit());
+    show("liveCore", temp(core) + unit());
     let guide =
       j.stage === "Preheat"
         ? field("insert").disabled
-          ? water !== undefined && water > j.set + 0.4
-            ? "Bath above setpoint. Wait for it to cool to " +
-              scale.format(j.set) +
-              " before adding food."
-            : "Preheating. Wait for the bath and probe."
+          ? tooHot
+            ? "Selected core is already at or above target. Check placement before adding food."
+            : water !== undefined && water > j.set + 0.4
+              ? "Bath above setpoint. Wait for it to cool to " +
+                scale.format(j.set) +
+                " before adding food."
+              : "Preheating. Wait for the bath and probe."
           : "Bath ready. Add food and confirm below."
         : j.stage === "Hold"
           ? j.notice
@@ -1448,7 +1697,6 @@ async function write(j: Job, start = false) {
   render();
   try {
     j.lastWrite = Date.now();
-    sent = j.set;
     const t = await c.apply(
       j.set,
       start,
@@ -1457,13 +1705,14 @@ async function write(j: Job, start = false) {
       start ? undefined : actual,
     );
     if (job !== j || control !== c) return;
+    sent = j.set;
     actual = t;
     j.lastWrite = Date.now();
     if (start) running(true);
     logRow(j.stage);
   } catch (e) {
     if (j === job) {
-      if (e instanceof Override) override();
+      if (e instanceof Override) override(e.message);
       else pauseFlow(String(e), true);
     }
   } finally {
@@ -1472,7 +1721,25 @@ async function write(j: Job, start = false) {
   }
 }
 function begin(cal = "", resume = false) {
-  if (job || recover || !control || busy || stopping || restoring || !ready)
+  if (
+    job ||
+    recover ||
+    stopPending ||
+    !control ||
+    busy ||
+    stopping ||
+    restoring ||
+    !ready
+  )
+    return;
+  renderFlow();
+  if (
+    control.fault ||
+    control.nano.needsScale ||
+    guide.inProgress() ||
+    document.hidden ||
+    (!cal && !resume && field("begin").disabled)
+  )
     return;
   if (!cal && food.current().protein === "Chicken" && target < celsius(165))
     return;
@@ -1495,7 +1762,12 @@ function begin(cal = "", resume = false) {
           ? "Start supervised plain-water calibration for " +
             cal +
             (Object.hasOwn(ui.pots, cal) ? " and replace its saved curve" : "")
-          : "Start automatic feedback control") +
+          : "Start automatic control for " +
+            food.current().protein +
+            " · " +
+            food.current().name +
+            " in " +
+            field("pot").value) +
         "? Initial " +
         temp(set) +
         unit() +
@@ -1506,20 +1778,26 @@ function begin(cal = "", resume = false) {
           ? ". The app will lower the setpoint automatically, measure to " +
             scale.format(celsius(125)) +
             " and request Stop."
-          : ".") +
+          : ". " + field("foodSafety").textContent) +
         " Stay nearby. If the page closes, the Nano may keep heating.",
     )
   )
     return;
   if (
-    !cal &&
-    (!tracker.usable ||
-      tracker.at !== last ||
-      Date.now() - tracker.at >= 10000 ||
-      !connected ||
-      !latest)
-  )
+    document.hidden ||
+    Date.now() - bathAt > 15000 ||
+    (!resume && (since || motor !== 0)) ||
+    (!cal &&
+      (!tracker.usable ||
+        tracker.at !== last ||
+        Date.now() - tracker.at >= 10000 ||
+        !connected ||
+        !latest))
+  ) {
+    void poll();
+    warn("Readings changed or expired. Check the devices and confirm again.");
     return;
+  }
   if (window.AudioContext) {
     audio ??= new AudioContext();
     void audio.resume();
@@ -1536,10 +1814,7 @@ function begin(cal = "", resume = false) {
     notice: "",
   };
   if (resume) {
-    const saved = ui.get<{ probeId: string; index: number } | null>(
-      "coreLock",
-      null,
-    );
+    const saved = storedLock();
     if (
       !latest ||
       (saved && saved.probeId !== probeId) ||
@@ -1550,6 +1825,20 @@ function begin(cal = "", resume = false) {
   pauseReason = "";
   ui.save("paused", "");
   job = j;
+  if (!cal) {
+    ui.save("selected2", field("pot").value);
+    if (!resume)
+      ui.save("recipe", {
+        cut: cfg.cut,
+        target: cfg.target,
+        boost: cfg.boost,
+        steak: cfg.steak,
+        thickness: field("thickness").value,
+      });
+    requestAnimationFrame(() =>
+      field("cook").scrollIntoView({ block: "start" }),
+    );
+  }
   coolPoints = [];
   trackingAt = resume ? Date.now() : 0;
   ui.save("active", cfg);
@@ -1634,7 +1923,7 @@ function tick() {
             void stop();
             return;
           }
-          ui.record(j.cal, {
+          const saved = ui.record(j.cal, {
             ...curveFit,
             container: field("container").value,
             litres: field("volume").valueAsNumber,
@@ -1643,7 +1932,7 @@ function tick() {
             fan: field("fan").checked,
           });
           cooldownResult =
-            "Saved " +
+            (saved ? "Saved " : "Could not save ") +
             j.cal +
             " · " +
             scale.rate(curveFit.rate) +
@@ -1730,6 +2019,25 @@ function tick() {
   renderFlow();
 }
 function setupFlow() {
+  let manualTarget = 55,
+    cookTarget = target;
+  let manual = !document.querySelector<HTMLElement>(".control")!.hidden;
+  document.addEventListener("pagechange", () => {
+    const nowManual = !document.querySelector<HTMLElement>(".control")!.hidden;
+    if (nowManual !== manual && !job && !recover && !pauseReason) {
+      if (manual) {
+        manualTarget = target;
+        target = cookTarget;
+      } else {
+        cookTarget = target;
+        target = manualTarget;
+      }
+      edit();
+    }
+    manual = nowManual;
+    render();
+    plot(f);
+  });
   field("loss").hidden = !mock;
   field("preset").onchange = () => {
     if (steakProfile()) {
@@ -1753,9 +2061,39 @@ function setupFlow() {
     "afterend",
     '<button id="resumeButton" hidden>Resume at target</button>',
   );
-  const active = ui.get<Setup | null>("active", null);
-  const prior =
-    active ?? (pauseReason ? ui.get<Setup | null>("resumeFood", null) : null);
+  const active = stopPending ? null : storedSetup("active");
+  const savedRecipe = ui.get<(Setup & { thickness?: string }) | null>(
+    "recipe",
+    null,
+  );
+  if (
+    savedRecipe?.cut &&
+    typeof savedRecipe.target === "number" &&
+    savedRecipe.target >= 0 &&
+    savedRecipe.target <= celsius(180) &&
+    Number.isInteger(savedRecipe.boost) &&
+    savedRecipe.boost >= 8 &&
+    savedRecipe.boost <= 18
+  ) {
+    food.restore(savedRecipe.cut);
+    if (food.current().id === savedRecipe.cut) {
+      field("preset").value = savedRecipe.steak ? "steak" : "standard";
+      field("boost").value = String(savedRecipe.boost);
+      field("thickness").value = savedRecipe.thickness ?? "";
+      target = savedRecipe.target;
+    }
+  }
+  cookTarget = target;
+  if (manual) target = manualTarget;
+  const prior = active ?? (pauseReason ? storedSetup("resumeFood") : null);
+  if (
+    !prior ||
+    prior.calibration ||
+    resumeTarget !== prior.target ||
+    !validTarget(resumeTarget)
+  )
+    resumeTarget = null;
+  if (invalidSession) pauseReason = "Saved session unreadable. Check the Nano.";
   if (prior) {
     if (prior.calibration) resumeTarget = null;
     if (prior.cut) {
@@ -1767,7 +2105,7 @@ function setupFlow() {
         field("litres").value = "10";
       }
     }
-    target = prior.target;
+    cookTarget = target = prior.target;
     if (active) {
       persist(active);
       pauseReason = "Interrupted session";
@@ -1775,7 +2113,12 @@ function setupFlow() {
     ui.tab("cook");
   }
   field("resumeButton").onclick = () => {
-    if (resumeTarget !== null) {
+    if (
+      resumeTarget !== null &&
+      !field("resumeButton").disabled &&
+      !field("resumeButton").hidden
+    ) {
+      ui.tab("cook");
       target = resumeTarget;
       edit();
       begin("", true);
@@ -1788,10 +2131,14 @@ function setupFlow() {
     }
   };
   field("goChecks").onclick = () => {
-    ui.tab("cal");
-    el(!guide.complete() ? "wizard" : "cooldown").scrollIntoView({
-      block: "center",
-    });
+    const next = field("goChecks").dataset.next!;
+    if (next === "nano" || next === "probe") {
+      field(next).click();
+      return;
+    }
+    if (next === "wizard" || next === "cooldown") ui.tab("cal");
+    el(next).scrollIntoView({ block: "center" });
+    if (next === "pot") field(next).focus();
   };
   field("begin").onclick = () => begin();
   el("cooldown").addEventListener("input", () => {
@@ -1806,7 +2153,6 @@ function setupFlow() {
     if (!field("heat").disabled) begin(setupName());
   };
   field("abort").onclick = () => void stop();
-  field("finish").onclick = () => void stop();
   for (let i = 0; i < 6; i++)
     field("channel" + i).onclick = () => {
       if (job && !job.cal && job.stage === "Preheat") {
@@ -1821,7 +2167,9 @@ function setupFlow() {
     }
   };
   field("insert").onclick = () => {
+    renderFlow();
     if (
+      !document.hidden &&
       job &&
       !job.cal &&
       job.stage === "Preheat" &&
@@ -1851,7 +2199,6 @@ async function runBench(kind: BenchKind) {
     !c ||
     busy ||
     stopping ||
-    reading ||
     !ready ||
     since ||
     job ||
@@ -1869,6 +2216,21 @@ async function runBench(kind: BenchKind) {
       audio ??= new AudioContext();
       void audio.resume();
     }
+    const deadline = Date.now() + 15000;
+    while (reading && !task.signal.aborted && Date.now() < deadline)
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    if (
+      task.signal.aborted ||
+      reading ||
+      control !== c ||
+      !ready ||
+      since ||
+      c.fault ||
+      stopping ||
+      document.hidden ||
+      c.nano.needsScale
+    )
+      throw Error("Wait for a verified idle Nano and retry.");
     return await testCooker(
       c,
       kind,
@@ -1906,7 +2268,15 @@ const guide = hardware(
     actual,
     at: bathAt,
     last,
-    blocked: !!(job || busy || stopping || recover || restoring),
+    blocked: !!(
+      job ||
+      busy ||
+      stopping ||
+      stopPending ||
+      pauseReason ||
+      recover ||
+      restoring
+    ),
     running: !!since,
     pair: mock
       ? "mock"
@@ -1922,6 +2292,7 @@ ui.setScale(scale);
 setupFlow();
 resetButton(true);
 resetButton(false);
+void loadPair();
 edit();
 if (mock) {
   const params = new URLSearchParams(location.search);

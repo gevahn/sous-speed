@@ -39,9 +39,13 @@ test("guided hardware run, automatic evidence and closure recovery", async ({
   await page.clock.runFor(760000);
   await expect(page.locator("#count")).toHaveText("8 / 9");
   await expect(page.locator("#state")).toHaveText("Idle");
-  await page.fill("#target", "140");
+  await expect(page.locator("#nextTest")).toContainText("Prepare 140.0°F");
+  await page.click("#nextTest");
+  await expect(page.locator("#target")).toHaveValue("140.0");
+  await expect(page.locator("#state")).toHaveText("Idle");
   await page.click("#start");
   await page.clock.runFor(2000);
+  await page.click("[data-page=cal]");
   await page.click("#nextTest");
   await expect(page.locator("#testStatus")).toContainText("Reading saved");
   await page.reload();
@@ -62,6 +66,7 @@ test("guided hardware run, automatic evidence and closure recovery", async ({
   expect(report).toContain("Recent timer events");
   expect(report).toContain("Hardware timer · First zero");
   expect(report).toContain("Hardware timer · Stop acknowledged");
+  expect(report).toContain("600,57.70,");
   expect(await page.evaluate(() => document.body.scrollWidth)).toBe(375);
 });
 test("cancel prevents subsequent heating commands", async ({ page }) => {
@@ -89,6 +94,25 @@ test("live tests cannot proceed from old ticks or mock results", async ({
   await expect(page.locator("#nextTest")).toBeDisabled();
   await expect(page.locator("#count")).toHaveText("0 / 9");
   await expect(page.locator("#pairNano")).toBeEnabled();
+});
+test("invalid evidence cannot count as completed hardware checks", async ({
+  page,
+}) => {
+  await page.goto("/?mock=1");
+  await page.evaluate(() => {
+    localStorage.setItem(
+      "sous-speed:v2:demoguide",
+      JSON.stringify({
+        pair: "mock",
+        results: Array(9).fill(null),
+        frames: [],
+      }),
+    );
+  });
+  await page.reload();
+  await page.click("[data-page=cal]");
+  await expect(page.locator("#count")).toHaveText("0 / 9");
+  await expect(page.locator("#testStatus")).toContainText("could not be read");
 });
 test("hiding during a heating check requests stop and preserves previous steps", async ({
   page,

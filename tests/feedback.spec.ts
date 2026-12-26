@@ -56,7 +56,7 @@ test("feedback reaches Hold and never reboosts", async ({ page }) => {
   await page.clock.runFor(180000);
   await expect(page.locator("#phase")).toHaveText("Hold");
   await expect(page.locator("#read")).toHaveText("131.0°F");
-  await page.click("#finish");
+  await page.click("#stop");
   await expect(page.locator("#state")).toHaveText("Idle");
 });
 test("reload restores target only", async ({ page }) => {
@@ -108,7 +108,7 @@ test("Cook only offers automatic control and logs the mode", async ({
   await expect(page.locator("#begin")).toHaveText("Start automatic");
   await page.click("#begin");
   await expect(page.locator("#state")).toHaveText("Running");
-  await page.click("#finish");
+  await page.click("#stop");
   await expect(page.locator("#state")).toHaveText("Idle");
   await page.click("[data-page=logs]");
   await expect(page.locator("#history")).toContainText("Automatic");
@@ -137,7 +137,7 @@ test("steak preset selects the planner setup and requires a matching live calibr
   await page.click("#begin");
   await expect(page.locator("#suggest")).toHaveText("138.5°F");
   await expect(page.locator("#state")).toHaveText("Running");
-  await page.click("#finish");
+  await page.click("#stop");
   await page.goto("/");
   await page.click("[data-page=cook]");
   await expect(page.locator("#method")).toHaveCount(0);
@@ -160,7 +160,9 @@ test("pot calibration explains blockers and runs without probe, checklist or nam
   await expect(page.locator("#fit")).toContainText("6–12 L");
   await page.fill("#volume", "10");
   await page.check("#fan");
+  await page.click("[data-page=manual]");
   await page.click("#start");
+  await page.click("[data-page=cal]");
   await expect(page.locator("#fit")).toContainText("Stop the Nano");
   await page.click("#potStop");
   await page.clock.runFor(2000);
@@ -248,7 +250,7 @@ test("lock a core channel through reconnect, Hold and target-only resume", async
   await page.click("#resumeButton");
   await expect(page.locator("#lockState")).toHaveText("Locked T5");
   await page.clock.runFor(5000);
-  await page.click("#finish");
+  await page.click("#stop");
   await expect(page.locator("#corePanel")).toBeHidden();
   const history = await page.evaluate(() =>
     JSON.parse(localStorage.getItem("sous-speed:v2:demohistory")!),
@@ -262,4 +264,66 @@ test("lock a core channel through reconnect, Hold and target-only resume", async
   }
   await page.click("#begin");
   await expect(page.locator("#lockState")).toContainText("Suggested");
+});
+test("repeat cook keeps recipe separate from manual, and Stop follows navigation", async ({
+  page,
+}) => {
+  await open(page);
+  await page.fill("#target", "145");
+  await page.click("[data-page=cook]");
+  await expect(page.locator("#start")).toBeHidden();
+  await expect(page.locator("#target")).toHaveValue("131.0");
+  await page.selectOption("#cut", "filet");
+  await page.fill("#thickness", "1.7");
+  await page.locator("#boost").press("End");
+  await page.click("#begin");
+  await expect(page.locator("#recipe")).toBeHidden();
+  await expect(page.locator("#liveBath")).toContainText("°F");
+  await page.click("[data-page=logs]");
+  await expect(page.locator("#stop")).toBeVisible();
+  await page.click("#stop");
+  await page.reload();
+  await page.click("[data-page=cook]");
+  await expect(page.locator("#state")).toHaveText("Idle");
+  await expect(page.locator("#cut")).toHaveValue("filet");
+  await expect(page.locator("#thickness")).toHaveValue("1.7");
+  await expect(page.locator("#boost")).toHaveValue("18");
+  await expect(page.locator("#begin")).toBeEnabled();
+});
+test("manual start rejects blank targets and cannot take over feedback", async ({
+  page,
+}) => {
+  await open(page);
+  await page.fill("#target", "");
+  await expect(page.locator("#start")).toBeDisabled();
+  await page.fill("#target", "140");
+  await expect(page.locator("#start")).toBeEnabled();
+  await start(page);
+  await page.click("[data-page=manual]");
+  for (const id of ["timer", "check", "start", "apply"])
+    await expect(page.locator("#" + id)).toBeDisabled();
+  await page.click("#stop");
+});
+test("invalid saved setups never become recovery writes", async ({ page }) => {
+  await page.addInitScript(() => {
+    for (const key of ["active", "pending"])
+      localStorage.setItem(
+        "sous-speed:v2:demo" + key,
+        JSON.stringify({ target: 999 }),
+      );
+  });
+  await open(page);
+  await expect(page.locator("#resume")).toContainText("unreadable");
+  await expect(page.locator("#resumeButton")).toBeHidden();
+  await expect(page.locator("#state")).toHaveText("Idle");
+});
+test("live home guides connection and remembers the preferred tab", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await expect(page.locator("#cook")).toBeVisible();
+  await expect(page.locator("#goChecks")).toHaveText("Connect cooker");
+  await page.click("[data-page=manual]");
+  await page.reload();
+  await expect(page.locator("#start")).toBeVisible();
 });

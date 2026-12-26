@@ -5,7 +5,7 @@ import {
   type Temperature,
 } from "./temperature";
 import type { BenchKind } from "./hardware";
-import type { Supervisor } from "./control/Supervisor";
+import { Override, type Supervisor } from "./control/Supervisor";
 import { Cmd, value } from "./protocol/nano";
 
 export async function testCooker(
@@ -39,11 +39,14 @@ export async function testCooker(
   async function read(expected?: number) {
     check();
     const r = await n.readings();
+    check();
     if (r.fault) {
       c.fault = true;
       throw Error("Water fault.");
     }
+    if (n.needsScale) throw Error("Verify the bath display first.");
     await n.units();
+    check();
     const t = await n.target();
     check();
     trace(
@@ -54,20 +57,33 @@ export async function testCooker(
         " · motor " +
         (r.motor ?? "unknown"),
     );
-    if (r.motor === undefined) throw Error("Missing motor speed.");
+    if (r.motor === undefined || !(r.motor >= 0))
+      throw Error("Missing or invalid motor speed.");
     if (expected !== undefined && Math.abs(expected - t) > 0.04)
       throw Error("Unexpected Nano setpoint.");
     bath = r.water;
+    setpoint = t;
     update(t, r.motor, r.water);
     return r.motor;
   }
   async function remaining() {
+    check();
     const minutes = value(await n.ask(Cmd.Minutes));
+    check();
     trace("Timer readback " + minutes + " min");
     return minutes;
   }
+  const apply = (target: number, start: boolean, previous: number) =>
+    c.apply(
+      target,
+      start,
+      { calibration: true, target, boost: 0, cooling: 0 },
+      false,
+      previous,
+    );
   let failure = "";
-  let bath = 0;
+  let bath = 0,
+    setpoint = 0;
   let started = false,
     detail = "";
   try {
@@ -78,7 +94,15 @@ export async function testCooker(
     check();
     started = true;
     status("Starting at " + display().format(benchTarget) + "…");
-    let expected = await c.apply(benchTarget, true);
+    // Re-check idle and the original target at the write boundary. A physical
+    // start or adjustment during preflight belongs to the operator.
+    let expected: number;
+    try {
+      expected = await apply(benchTarget, true, setpoint);
+    } catch (error) {
+      if (error instanceof Override) started = false;
+      throw error;
+    }
     await wait(3500);
     const motor = await read(expected);
     if (motor <= 0) throw Error("Motor did not start.");
@@ -95,7 +119,7 @@ export async function testCooker(
         if ((await read(expected)) <= 0)
           throw Error("Motor stopped before setpoint change.");
         check();
-        expected = await c.apply(target, false, undefined, false, expected);
+        expected = await apply(target, false, expected);
         status("Read back " + display().format(expected) + " · checking motor");
         const after = await read(expected);
         await wait(3500);
@@ -108,7 +132,7 @@ export async function testCooker(
       }
       detail = evidence.join(" → ");
     } else if (kind === "ramp") {
-      const warm = Date.now();
+      const warm = performance.now();
       while (Math.abs(bath - benchTarget) > 0.4) {
         status(
           "Waiting for " +
@@ -116,28 +140,32 @@ export async function testCooker(
             " · bath " +
             display().format(bath),
         );
-        if (Date.now() - warm >= 1200000) throw Error("Warm-up timed out.");
+        if (performance.now() - warm >= 1200000)
+          throw Error("Warm-up timed out.");
         await wait(5000);
         if ((await read(expected)) <= 0) throw Error("Motor stopped.");
       }
-      const origin = Date.now(),
+      const origin = performance.now(),
         rows: string[] = [];
       let previous = bath,
         jump = 0,
         lag = 0;
       for (let step = 1; step <= 20; step++) {
+        check();
+        expected = await apply(rampTarget(step), false, expected);
         for (let k = 0; k < 6; k++) {
           const due = origin + ((step - 1) * 6 + k + 1) * 5000;
-          await wait(Math.max(0, due - Date.now()));
+          await wait(Math.max(0, due - performance.now()));
           if ((await read(expected)) <= 0)
             throw Error("Motor stopped during ramp.");
-          if (Date.now() - due > 9000) throw Error("Ramp sampling delayed.");
+          if (performance.now() - due > 9000)
+            throw Error("Ramp sampling delayed.");
           jump = Math.max(jump, Math.abs(bath - previous) * 1.8);
           previous = bath;
           lag = Math.max(lag, (bath - expected) * 1.8);
           rows.push(
             [
-              Math.round((Date.now() - origin) / 1000),
+              Math.round((performance.now() - origin) / 1000),
               expected.toFixed(2),
               bath.toFixed(2),
             ].join(","),
@@ -151,17 +179,7 @@ export async function testCooker(
               display().difference(lag / 1.8),
           );
         }
-        check();
-        expected = await c.apply(
-          rampTarget(step),
-          false,
-          undefined,
-          false,
-          expected,
-        );
       }
-      if ((await read(expected)) <= 0)
-        throw Error("Motor stopped at final step.");
       detail =
         (jump > 0.5
           ? "Abrupt changes"
@@ -184,6 +202,11 @@ export async function testCooker(
       await n.ask(Cmd.Timer, 1);
       check();
       const initial = await remaining();
+      if (initial === 0 && events.started === undefined) {
+        // The countdown notification may arrive after the readback.
+        status("Waiting for the Nano to confirm timer start…");
+        await wait(5000);
+      }
       if (initial !== 1 && !(initial === 0 && events.started !== undefined))
         throw Error(
           "Requested 1 min but Nano returned " +

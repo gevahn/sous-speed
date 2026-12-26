@@ -98,6 +98,7 @@ export function foodControls(setTarget: (c: number) => void) {
     done = select("doneness");
   const current = () => cuts.find((c) => c.id === cut.value) ?? cuts[0];
   let optionsKey = "";
+  let editingCustom = false;
   function populate() {
     const available = cuts.filter((c) => c.protein === protein.value);
     cut.replaceChildren(...available.map((c) => new Option(c.name, c.id)));
@@ -122,7 +123,7 @@ export function foodControls(setTarget: (c: number) => void) {
     const match = choices(c).find(
       (o) => Math.abs(celsius(o.f) - target) < 0.001,
     );
-    done.value = match ? String(match.f) : "custom";
+    done.value = match && !editingCustom ? String(match.f) : "custom";
     document.getElementById("centerTarget")!.textContent = Number.isFinite(
       target,
     )
@@ -133,25 +134,32 @@ export function foodControls(setTarget: (c: number) => void) {
       c.protein === "Chicken"
         ? "Chicken · Verify " +
           scale.format(celsius(165)) +
-          " at the coldest point with a separate thermometer. Hold is a bath setting. Validate predictions with beef before using poultry."
+          " at the coldest point with a separate thermometer. The Nano may round the bath setting down. Hold does not verify doneness. Validate predictions with beef before using poultry."
         : "Whole beef steaks · USDA recommends " +
           scale.format(celsius(145)) +
           " with a 3-minute rest. A lower doneness target alone does not establish pasteurization.";
   }
-  const choose = () => setTarget(celsius(current().preferred));
+  const choose = () => {
+    editingCustom = false;
+    setTarget(celsius(current().preferred));
+  };
   protein.onchange = () => {
     populate();
     choose();
   };
   cut.onchange = choose;
   done.onchange = () => {
+    editingCustom = done.value === "custom";
     if (done.value === "custom") {
-      const preset = select("preset");
-      if (preset.value === "steak") {
-        preset.value = "standard";
-        setTarget(celsius(130));
-      }
+      if (select("preset").value === "steak") setTarget(celsius(130));
       const input = document.querySelector<HTMLInputElement>("#target")!;
+      input.addEventListener(
+        "blur",
+        () => {
+          editingCustom = false;
+        },
+        { once: true },
+      );
       input.focus();
       input.select();
     } else setTarget(celsius(Number(done.value)));
@@ -159,6 +167,7 @@ export function foodControls(setTarget: (c: number) => void) {
   function restore(id: string) {
     const choice = cuts.find((c) => c.id === id);
     if (!choice) return;
+    editingCustom = false;
     protein.value = choice.protein;
     populate();
     cut.value = choice.id;

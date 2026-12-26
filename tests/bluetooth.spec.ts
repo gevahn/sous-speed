@@ -67,6 +67,10 @@ test("physical transport shows a candidate water reading but locks writes until 
   await expect(page.locator("pre")).toContainText(
     "Water sensor scale confirmed",
   );
+  // The all-devices picker may return the already connected cooker.
+  await page.click("#probe");
+  await expect(page.locator("#pProgress")).toContainText("other connection");
+  await expect(page.locator("#ns")).toHaveText("Online");
   await page.evaluate(() => window.dispatchEvent(new Event("test-drop")));
   await page.clock.runFor(1600);
   await expect(page.locator("#ns")).toHaveText("Online");
@@ -337,4 +341,75 @@ test("Nano Start with a latched timer flag keeps calibrating until a new expiry"
   await expect(page.locator("#fit")).toContainText("Nano timer expired");
   await expect(page.locator("#fit")).toContainText("Stop acknowledged");
   await expect(page.locator("#state")).toHaveText("Idle");
+});
+test("one-tap reconnect requests both saved devices and leaves pickers on failure", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    const devices = ["Nano", "Probe"].map((id) => {
+      localStorage.setItem("sous-speed:v2:livelast" + id, JSON.stringify(id));
+      return Object.assign(new EventTarget(), {
+        id,
+        gatt: {
+          connect: async () => {
+            sessionStorage.setItem(id, "tried");
+            throw Error("offline");
+          },
+          disconnect: () => {},
+        },
+      });
+    });
+    Object.defineProperty(navigator, "bluetooth", {
+      value: { getDevices: async () => devices },
+    });
+  });
+  await page.goto("/");
+  await page.click("#reconnect");
+  for (const id of ["nano", "probe"])
+    await expect(page.locator("#" + id)).toBeEnabled();
+  expect(
+    await page.evaluate(() => [sessionStorage.Nano, sessionStorage.Probe]),
+  ).toEqual(["tried", "tried"]);
+  await expect(page.locator("#begin")).toBeDisabled();
+});
+test("another tab owning the device prevents GATT access", async ({
+  page,
+  context,
+}) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "bluetooth", {
+      value: {
+        requestDevice: async () =>
+          Object.assign(new EventTarget(), {
+            id: "owned",
+            gatt: {
+              connect: async () => {
+                throw Error("unexpected connect");
+              },
+              disconnect: () => sessionStorage.setItem("disconnected", "yes"),
+            },
+          }),
+      },
+    });
+  });
+  const owner = await context.newPage();
+  await owner.goto("/");
+  await owner.evaluate(
+    () =>
+      new Promise<void>((resolve) => {
+        void navigator.locks.request("sous-speed:owned", () => {
+          resolve();
+          return new Promise(() => {});
+        });
+      }),
+  );
+  await page.goto("/");
+  await page.click("#nano");
+  await expect(page.locator("#nProgress")).toContainText(
+    "other Sous Speed tab",
+  );
+  expect(
+    await page.evaluate(() => sessionStorage.getItem("disconnected")),
+  ).toBeNull();
+  await owner.close();
 });

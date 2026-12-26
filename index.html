@@ -45,6 +45,7 @@
         </p>
       </article>
       <div class="bleHelp">
+        <button id="reconnect" hidden>Reconnect both devices</button>
         <button id="diagLink">Bluetooth diagnostics ↓</button
         ><span id="nProgress"></span><span id="pProgress"></span>
       </div>
@@ -117,17 +118,19 @@
       <div class="grid">
         <article class="control">
           <div class="row">Cooker controls <small id="state">Idle</small></div>
-          <label for="target"
-            >Target temperature <span id="degrees"></span
-          ></label>
-          <div class="step">
-            <button id="minus" aria-label="Decrease">−</button
-            ><input id="target" type="number" step="0.1" /><button
-              id="plus"
-              aria-label="Increase"
-            >
-              +
-            </button>
+          <div id="targetControls">
+            <label for="target"
+              >Target temperature <span id="degrees"></span
+            ></label>
+            <div class="step">
+              <button id="minus" aria-label="Decrease">−</button
+              ><input id="target" type="number" step="0.1" /><button
+                id="plus"
+                aria-label="Increase"
+              >
+                +
+              </button>
+            </div>
           </div>
           <div class="meta">Nano setpoint <b id="read">—</b></div>
           <div class="meta">Run time <b id="time">00:00:00</b></div>

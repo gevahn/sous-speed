@@ -2,7 +2,7 @@ import { steakRun, type Strategy } from "./src/sim/steakRun";
 import type { Options } from "./src/sim/revision2";
 import { measuredBath } from "./src/sim/measuredBath";
 import { fahrenheit as F } from "./src/temperature";
-import { writeFileSync } from "node:fs";
+import { writeFileSync, mkdirSync } from "node:fs";
 const lines = [
   "group,strategy,angle,offset,seed,alpha,lossScale,watts,capF,descentMin,holdMin,at129Min,at130Min,peakF,quarterInchPeakF,warning,goal",
 ];
@@ -67,4 +67,5 @@ for (const strategy of ["current", "candidate"] as const) {
   for (const lossScale of [0.5, 0.75, 0.9, 1.1])
     run("cooling", strategy, { lossScale });
 }
+mkdirSync("results/steak", { recursive: true });
 writeFileSync("results/steak/measured.csv", lines.join("\n") + "\n");

@@ -42,7 +42,7 @@ test("chicken profiles show safe targets, isolate logs and lock during a session
   for (const id of ["boost", "cut", "protein", "doneness"])
     await expect(page.locator("#" + id)).toBeDisabled();
   await expect(page.locator("#state")).toHaveText("Running");
-  await page.click("#finish");
+  await page.click("#stop");
   await expect(page.locator("#state")).toHaveText("Idle");
   await page.click("[data-page=logs]");
   await expect(page.locator("#history")).toContainText("Chicken Thigh");

@@ -54,3 +54,70 @@ test("version button checks the installed offline build", async ({ page }) => {
   await page.click("#dismissUpdate");
   await expect(page.locator("#updates")).toBeHidden();
 });
+
+test("damaged local data leaves valid baths and logs usable", async ({
+  page,
+}) => {
+  const errors: string[] = [];
+  page.on("pageerror", (err) => errors.push(err.message));
+  await page.addInitScript(() => {
+    const key = "sous-speed:v2:demo";
+    const bath = {
+      container: "Tub",
+      litres: 10,
+      fan: true,
+      lid: false,
+      sleeve: false,
+      rate: 0.5,
+      gradient: 0,
+    };
+    localStorage.setItem(key + "notes", "{");
+    localStorage.setItem(
+      key + "baths2",
+      JSON.stringify({
+        good: bath,
+        bad: { ...bath, rate: "1" },
+        broken: null,
+        constructor: bath,
+      }),
+    );
+    localStorage.setItem(key + "selected2", JSON.stringify("bad"));
+    localStorage.setItem(
+      key + "history",
+      JSON.stringify([
+        null,
+        { id: "2026-01-01", title: "broken", lines: [1] },
+        {
+          id: "2026-01-01",
+          title: "Valid log",
+          lines: ["time,bath", "2026-01-01,55"],
+        },
+      ]),
+    );
+  });
+  await page.goto("/?mock=1");
+  await expect(page.locator("#pot option")).toHaveText([
+    "Uncalibrated",
+    "good",
+  ]);
+  await expect(page.locator("#pot")).toHaveValue("");
+  await page.click("[data-page=logs]");
+  await expect(page.locator("#history .entry")).toHaveCount(1);
+  await page.locator("#history").getByText("Graph").click();
+  await expect(page.locator("#history")).toContainText("Peak bath 131.0°F");
+  expect(errors).toEqual([]);
+});
+
+test("blocked browser storage still allows simulation", async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(window, "localStorage", {
+      get() {
+        throw new DOMException("Blocked", "SecurityError");
+      },
+    });
+  });
+  await page.goto("/?mock=1");
+  await expect(page.locator("#ns")).toHaveText("Online");
+  await page.click("#c");
+  await expect(page.getByText(/Storage is full or unavailable/)).toBeVisible();
+});

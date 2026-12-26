@@ -25,7 +25,7 @@ const descriptions = (d: Temperature) => [
   `Stay at the Nano with plain water near ${d.format(benchTarget)}. The test sets ${d.format(benchTarget)}, sets a one-minute timer and watches for expiry or the motor stopping. Zero minutes can still mean seconds remain. The app requests Stop when the test ends.`,
   `Remove lid and sleeve. Start with plain water near ${d.format(benchTarget)}. After settling, the test lowers the setpoint toward ${d.format(rampTarget(20))} in 20 steps, one every 30 seconds, records bath response and requests Stop. Keep this page visible.`,
   "Keep the phone awake, this page visible and both devices nearby. The Nano can stay idle. A disconnect, hidden page or stale signal restarts the uninterrupted interval. ASYNC silence is recorded too.",
-  `Set ${d.format(benchTarget)} in the cooker controls below and start with plain water. Hot water can scald. Save the current reading here. Close the tab, stay beside the Nano and stop it at its own controls. Reopen the app and report what happened.`,
+  `Prepare ${d.format(benchTarget)}, then tap Start cooker with plain water. Hot water can scald. Return here to save the reading. Close the tab, stay beside the Nano and stop it at its own controls. Reopen the app and report what happened.`,
 ];
 type Snapshot = {
   ready: boolean;
@@ -52,6 +52,33 @@ type RecordBook = {
   traces?: Partial<Record<BenchKind, string[]>>;
 };
 export type BenchKind = "changes" | "timer" | "ramp";
+function validBook(book: RecordBook) {
+  const lines = (values: unknown) =>
+    Array.isArray(values) && values.every((v) => typeof v === "string");
+  return (
+    typeof book?.pair === "string" &&
+    Array.isArray(book.results) &&
+    book.results.length <= titles.length &&
+    (!book.results.length || !!book.pair) &&
+    book.results.every(
+      (e) =>
+        typeof e?.at === "string" &&
+        typeof e.detail === "string" &&
+        e.detail.trim(),
+    ) &&
+    lines(book.frames) &&
+    (book.failures === undefined || lines(book.failures)) &&
+    (book.link === undefined || typeof book.link === "string") &&
+    (book.closure === undefined ||
+      (book.results.length === 8 &&
+        typeof book.closure === "string" &&
+        !!book.closure)) &&
+    (book.traces === undefined ||
+      (!!book.traces &&
+        typeof book.traces === "object" &&
+        Object.values(book.traces).every(lines)))
+  );
+}
 function samplesRange(d: Temperature, values: number[], absolute: boolean) {
   const format = absolute ? d.format : d.difference;
   return (
@@ -70,10 +97,14 @@ export function hardware(
 ) {
   const { field, get, save } = ui;
   const empty = (): RecordBook => ({ pair: "", results: [], frames: [] });
-  let book = get("guide", empty()),
+  const saved = get("guide", empty());
+  let book = validBook(saved) ? saved : empty(),
     index = book.results.length,
     reopened = !!book.closure;
-  let msg = "",
+  let msg =
+      book === saved
+        ? ""
+        : "The saved checks could not be read. Repeat the checks with both devices connected.",
     tracking = false,
     started = 0,
     lastSample = 0,
@@ -94,9 +125,13 @@ export function hardware(
   const text = (id: string, value: string) => (field(id).textContent = value);
   const persist = () => save("guide", book);
   const complete = () =>
-    book.results.length === titles.length && book.pair === snapshot().pair;
+    !!book.pair &&
+    book.results.length === titles.length &&
+    book.pair === snapshot().pair;
 
   function frame(channel: string, line: string) {
+    if (!book.pair || index >= titles.length || book.pair !== snapshot().pair)
+      return;
     if (channel === "ASYNC") asyncPackets++;
     if (
       recording &&
@@ -110,12 +145,7 @@ export function hardware(
       if (rows.length > 96) rows.shift();
       persist();
     }
-    if (
-      !book.pair ||
-      index >= titles.length ||
-      !["ASYNC", "RX", "TX", "PROBE"].includes(channel)
-    )
-      return;
+    if (!["ASYNC", "RX", "TX", "PROBE"].includes(channel)) return;
     if (
       book.frames.filter((l) => l.includes(" " + channel + " ")).length <
       (channel === "ASYNC" ? 4 : 2)
@@ -146,8 +176,10 @@ export function hardware(
     text("stageTitle", titles[index] ?? "Hardware checks complete");
     text(
       "stageText",
-      (descriptions(snapshot().display)[index] ??
-        "Continue to pot cooldown below. Download your report to keep the test details.") +
+      (index === 8 && reopened
+        ? "Stop the Nano at its own controls, then select what happened while the app was closed. No reconnection needed."
+        : (descriptions(snapshot().display)[index] ??
+          "Continue to pot cooldown below. Download your report to keep the test details.")) +
         (mock && index < 8
           ? " Demo uses simulated readings, a 6 s depth check and a 30 s connection test."
           : ""),
@@ -182,13 +214,16 @@ export function hardware(
     resetLink();
   }
   function monitor(s: Snapshot, now: number) {
-    const pairOK = !book.pair || s.pair === book.pair;
+    const pairOK = book.pair && s.pair === book.pair;
     if (
       !pairOK ||
       document.hidden ||
       !s.ready ||
       !s.connected ||
       (s.core === undefined && now - s.last < 10000) ||
+      now < s.at ||
+      now < s.last ||
+      now < lastTick ||
       now - s.at > 15000 ||
       now - s.last >= 30000 ||
       now - lastTick > 15000 ||
@@ -233,12 +268,13 @@ export function hardware(
       msg = "Sampling paused. Finish the other operation and retry.";
       return;
     }
-    if (!tracking || s.core === undefined || s.water === undefined) return;
+    if (!tracking) return;
     if (now - started > 180000) {
       interrupt("Timed out.");
       return;
     }
-    if (s.last <= lastSample) return;
+    if (s.last <= lastSample || s.core === undefined || s.water === undefined)
+      return;
     const delta = (s.last - lastSample) / 1000;
     gap = Math.max(gap, delta);
     lastSample = s.last;
@@ -315,40 +351,55 @@ export function hardware(
     for (const id of ["nano", "probe"])
       field(id === "nano" ? "pairNano" : "pairProbe").disabled =
         field(id).disabled || field(id).textContent === "Disconnect";
+    const verify = !field("scaleCard").hidden;
+    text("pairNano", verify ? "Check Nano display" : "Connect cooker");
+    if (verify) field("pairNano").disabled = false;
     const wrong = book.pair && s.pair && book.pair !== s.pair;
     const fresh =
       !!s.pair &&
       s.ready &&
       s.connected &&
+      Number.isFinite(s.water) &&
+      Number.isFinite(s.core) &&
+      now >= s.last &&
+      now >= s.at &&
       now - s.last < 10000 &&
-      now - s.at < 15000 &&
-      s.core !== undefined;
-    let reason = wrong
-      ? "Reconnect the same devices or restart testing."
-      : s.blocked
-        ? "Wait for the current operation to finish."
-        : !fresh
-          ? "Waiting for fresh readings from both devices."
-          : "";
-    if (index === 8 && reopened)
+      now - s.at < 15000;
+    let reason = "";
+    if (document.hidden) reason = "Keep this page visible.";
+    else if (wrong)
       reason =
-        field("outcome").value && !s.running
-          ? ""
-          : "Stop at the cooker, then select what you observed.";
-    else if (!reason && (index === 4 || index === 5 || index === 6))
+        "Reconnect the same devices or open Steps and recorded results to restart testing.";
+    else if (s.blocked) reason = "Wait for the current operation to finish.";
+    else if (index === 8 && reopened) {
+      if (!field("outcome").value || s.running || (s.motor ?? 0) !== 0)
+        reason = "Stop at the cooker, then select what you observed.";
+    } else if (verify)
+      reason = "Match the bath reading to the Nano display to continue.";
+    else if (!fresh) reason = "Waiting for fresh readings from both devices.";
+    const prepare =
+      !reason && index === 8 && !book.closure && !s.running && s.motor === 0;
+    if (!reason && (index === 4 || index === 5 || index === 6))
       reason =
         s.running || s.motor !== 0 ? "Waiting for a verified idle motor." : "";
-    else if (!reason && index === 8 && (!s.running || !s.motor || s.motor < 0))
-      reason =
-        "Waiting for a running motor reading. Use Start cooker in the controls below.";
-    if (
+    else if (
       !reason &&
       index === 8 &&
       !reopened &&
-      (s.actual === undefined || Math.abs(s.actual - benchTarget) > 0.04)
+      !prepare &&
+      (!s.running || !s.motor || s.motor < 0)
+    )
+      reason =
+        "Waiting for a running motor reading. Use Start cooker in Manual.";
+    if (
+      !reason &&
+      index === 8 &&
+      !prepare &&
+      !reopened &&
+      (s.actual === undefined || !(Math.abs(s.actual - benchTarget) <= 0.04))
     )
       reason = "Set the cooker to " + s.display.format(benchTarget) + " first.";
-    if (index === 7) reason = "Keep both devices connected.";
+    if (!reason && index === 7) reason = "Keep both devices connected.";
     const labels = [
       "Display matches · Continue",
       "Check ice water",
@@ -358,7 +409,11 @@ export function hardware(
       "Run timer test",
       "Run 10-minute ramp",
       "Monitoring both devices",
-      reopened ? "Record observation" : "Save reading before closure",
+      reopened
+        ? "Record observation"
+        : prepare
+          ? "Prepare " + s.display.format(benchTarget) + " · Open controls"
+          : "Save reading before closure",
     ];
     text("nextTest", labels[index] ?? "Complete");
     field("nextTest").disabled =
@@ -366,7 +421,12 @@ export function hardware(
     field("alreadyDone").hidden =
       index >= titles.length || !!book.closure || tracking || active;
     field("alreadyDone").disabled =
-      !fresh || !!wrong || s.blocked || s.running || s.motor !== 0;
+      document.hidden ||
+      !fresh ||
+      !!wrong ||
+      s.blocked ||
+      s.running ||
+      s.motor !== 0;
     field("cancelTest").hidden = !tracking && !active;
     field("restartGuide").disabled =
       !!s.blocked || active || tracking || s.running;
@@ -392,8 +452,8 @@ export function hardware(
         : book.closure && !reopened
           ? "Reading saved. Close the page, observe the cooker and stop it manually before returning."
           : tracking
-            ? progress + (samples.length ? "" : " · " + msg)
-            : msg || reason,
+            ? progress + (samples.length || !msg ? "" : " · " + msg)
+            : [msg, reason].filter(Boolean).join(" "),
     );
     if (index === titles.length)
       text(
@@ -410,17 +470,35 @@ export function hardware(
     refresh();
     const button = field("alreadyDone");
     if (step !== index || button.hidden || button.disabled) return;
+    const pair = snapshot().pair;
     const prior = prompt(
       `Already completed “${titles[step]}” with this same Nano and probe? Enter the observed result to count this step as manually confirmed. Leave blank to cancel. No commands will be sent.`,
     )?.trim();
-    if (!prior || step !== index) return;
-    book.pair = snapshot().pair;
+    const s = snapshot();
+    if (
+      !prior ||
+      step !== index ||
+      s.pair !== pair ||
+      !s.ready ||
+      !s.connected ||
+      s.blocked ||
+      s.running ||
+      s.motor !== 0
+    )
+      return;
+    book.pair = pair;
     pass("Manually confirmed · " + prior);
     refresh();
   };
   field("nextTest").onclick = async () => {
+    const step = index;
     refresh();
-    if (field("nextTest").disabled) return;
+    if (
+      step !== index ||
+      field("nextTest").hidden ||
+      field("nextTest").disabled
+    )
+      return;
     const s = snapshot();
     msg = "";
     if (index === 0) {
@@ -429,7 +507,7 @@ export function hardware(
     } else if (index <= 3) {
       tracking = true;
       started = Date.now();
-      lastSample = s.last;
+      lastSample = started;
       if (mock && index !== 3) simulate(index === 1);
     } else if (index === 4 || index === 5 || index === 6) {
       const kind = index === 4 ? "changes" : index === 5 ? "timer" : "ramp";
@@ -446,11 +524,20 @@ export function hardware(
         )
       )
         return;
+      refresh();
+      if (step !== index || field("nextTest").disabled) {
+        msg =
+          "Readings changed or expired during confirmation. Wait for fresh readings and retry.";
+        refresh();
+        return;
+      }
       active = true;
       recording = kind;
       msg = "Checking Nano…";
       try {
         const detail = await run(kind);
+        if (book.pair !== snapshot().pair)
+          throw Error("Device pair changed during test.");
         pass(detail);
       } catch (e) {
         msg = String(e) + " Check the physical cooker before retrying.";
@@ -470,9 +557,15 @@ export function hardware(
         msg = "Timer test passed. " + book.results[5].detail;
     } else if (index === 8) {
       if (reopened) {
-        pass(book.closure + " · Observed " + field("outcome").value);
+        const detail = book.closure + " · Observed " + field("outcome").value;
         delete book.closure;
-        persist();
+        pass(detail);
+      } else if (!s.running) {
+        ui.tab("manual");
+        const target = field("target");
+        target.value = s.display.fromC(benchTarget).toFixed(1);
+        target.dispatchEvent(new Event("input", { bubbles: true }));
+        field("start").scrollIntoView({ block: "center" });
       } else {
         book.closure =
           new Date().toISOString() +
@@ -480,11 +573,20 @@ export function hardware(
           field("liveTest").textContent +
           " · running";
         persist();
+        if (get("guide", empty()).closure !== book.closure) {
+          delete book.closure;
+          msg =
+            "Reading could not be saved. Stop the Nano at its controls. Free storage before retrying.";
+        }
       }
     }
     refresh();
   };
-  field("pairNano").onclick = () => field("nano").click();
+  field("pairNano").onclick = () => {
+    if (!field("scaleCard").hidden)
+      field("scaleCard").scrollIntoView({ block: "center" });
+    else field("nano").click();
+  };
   field("pairProbe").onclick = () => field("probe").click();
   field("outcome").onchange = refresh;
   field("cancelTest").onclick = () => {

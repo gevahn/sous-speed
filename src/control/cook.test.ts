@@ -51,6 +51,41 @@ it("discards a one-packet spike and cannot confirm unstable readings", () => {
     expect(c.read(i % 2 ? 50 : 56, 0, 2, 10000 + i * 5000)).toBe(false);
   expect(c.at).toBe(10000);
 });
+it("requires the entire reacquisition window to agree, not just adjacent pairs", () => {
+  const c = new CoreTracker();
+  c.read(30, 0, 2, 0);
+  for (let i = 1; i <= 6; i++)
+    expect(c.read(40 + i * 2, 0, 2, i * 5000)).toBe(false);
+  expect(c.at).toBe(0);
+});
+
+it("compares probe and estimator at matching times while the core heats rapidly", () => {
+  const s = session(),
+    cfg = { target: 54, boost: 10, cooling: 0.56 };
+  for (const time of [0, 10, 20, 30, 40, 50]) {
+    const core = 60 - 40 * Math.exp(-time / 200);
+    update(
+      s,
+      cfg,
+      { time, bath: 60, t: [core, 45, 48, 50, 52, 55] },
+      "Boost",
+      58,
+      core,
+      core,
+      "planner",
+    );
+    expect(s.disagree).toBe(-1);
+  }
+});
+
+it("detects a nonuniform entry even if the locked sensor is warmer than another tip sensor", () => {
+  const row = { time: 0, bath: 60, locked: 2, t: [20, 29, 30, 31, 32, 32] };
+  expect(estimate([row])).toMatchObject({
+    source: "warm",
+    center: 30,
+    offset: 2,
+  });
+});
 it("does not declare lag before a confirmed descent and a subsequent bath sample", () => {
   const s = session(),
     cfg = { target: 54, boost: 10, cooling: 0.56 };

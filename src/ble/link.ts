@@ -1,5 +1,6 @@
 import { Frames } from "../protocol/cobs";
 import { Cmd, frame, integer, status } from "../protocol/nano";
+import { sameProbeSample } from "../protocol/probe";
 export class SensorReadCancelled extends Error {}
 export type Log = (channel: string, b: Uint8Array) => void;
 export type Request = (cmd: Cmd, arg?: number) => Promise<Uint8Array>;
@@ -62,12 +63,19 @@ function bytes(view: DataView) {
 }
 async function subscribe(
   c: BluetoothRemoteGATTCharacteristic,
+  signal: AbortSignal,
   receive: (b: Uint8Array) => void,
 ) {
-  c.addEventListener("characteristicvaluechanged", () =>
-    receive(bytes(c.value!)),
+  signal.throwIfAborted();
+  c.addEventListener(
+    "characteristicvaluechanged",
+    () => {
+      if (c.value) receive(bytes(c.value));
+    },
+    { signal },
   );
   await timed("Enable notifications", c.startNotifications());
+  signal.throwIfAborted();
 }
 export type ProbeAttempt = "direct" | "retry" | "notify";
 export async function connectProbe(
@@ -92,6 +100,7 @@ export async function connectProbe(
   );
   let closed = false;
   let timer = 0;
+  let staleTimer = 0;
   let previous: Uint8Array | undefined;
   let resolveFirst!: () => void;
   const first = new Promise<void>((resolve) => {
@@ -102,14 +111,14 @@ export async function connectProbe(
     const b = bytes(view);
     // Reads can also fire characteristicvaluechanged. A repeated status
     // (including the log sequence) must not refresh the control watchdog.
-    if (
-      previous &&
-      previous.length === b.length &&
-      previous.every((v, i) => v === b[i])
-    )
-      return;
+    if (sameProbeSample(previous, b)) return;
     if (b.length >= 30) {
       previous = b.slice();
+      clearTimeout(staleTimer);
+      staleTimer = window.setTimeout(
+        () => restart(new BluetoothTimeout("Fresh probe status")),
+        15000,
+      );
       resolveFirst();
     }
     receive(b);
@@ -121,6 +130,7 @@ export async function connectProbe(
   const stop = () => {
     closed = true;
     clearTimeout(timer);
+    clearTimeout(staleTimer);
     c.removeEventListener("characteristicvaluechanged", changed);
     device.removeEventListener("gattserverdisconnected", stop);
   };
@@ -158,8 +168,9 @@ export async function connectProbe(
       if (closed) return;
       if (previous) {
         progress("Reading status every 2 seconds");
-        // Never queue another operation behind a pending Bluetooth read.
-        void timed("Probe status read", read, 8000).then(() => {
+        // An event can arrive while the GATT read remains pending. Keep
+        // receiving fresh events, without queuing a second operation.
+        void read.then(() => {
           if (!closed) timer = window.setTimeout(poll, 2000);
         }, restart);
         return;
@@ -198,49 +209,56 @@ export async function connectNano(
   let pending: ((b: Uint8Array) => void) | undefined,
     abort: ((e: Error) => void) | undefined,
     closed = false;
-  device.addEventListener(
-    "gattserverdisconnected",
-    () => {
-      closed = true;
-      abort?.(Error("Disconnected"));
-    },
-    { once: true },
-  );
-  progress("Subscribing RX");
-  await subscribe(await channel(2), (b) => {
-    log("RX", b);
-    try {
-      for (const msg of rx.push(b, true)) pending?.(msg);
-    } catch {
-      abort?.(Error("Malformed response"));
-    }
+  const listeners = new AbortController();
+  const close = () => {
+    closed = true;
+    listeners.abort();
+    abort?.(Error("Disconnected"));
+  };
+  device.addEventListener("gattserverdisconnected", close, {
+    signal: listeners.signal,
   });
-  progress("Subscribing ASYNC");
-  await subscribe(await channel(3), (b) => {
-    log("ASYNC", b);
-    try {
-      for (const msg of events.push(b, true)) update(status(msg));
-    } catch {
-      events.data = [];
-      log("Invalid ASYNC", b);
-    }
-  });
+  try {
+    progress("Subscribing RX");
+    await subscribe(await channel(2), listeners.signal, (b) => {
+      log("RX", b);
+      try {
+        for (const msg of rx.push(b, true)) pending?.(msg);
+      } catch {
+        abort?.(Error("Malformed response"));
+      }
+    });
+    progress("Subscribing ASYNC");
+    await subscribe(await channel(3), listeners.signal, (b) => {
+      log("ASYNC", b);
+      try {
+        for (const msg of events.push(b, true)) update(status(msg));
+      } catch {
+        events.data = [];
+        log("Invalid ASYNC", b);
+      }
+    });
+  } catch (e) {
+    close();
+    throw e;
+  }
   let queue = Promise.resolve();
-  let interruptRead: (() => void) | undefined;
+  let interruptResponse: (() => void) | undefined;
   let stopsQueued = 0;
   const readOnly = (cmd: Cmd) =>
-    [Cmd.Sensors, Cmd.Units, Cmd.Target].includes(cmd);
+    [Cmd.Sensors, Cmd.Units, Cmd.Target, Cmd.Minutes].includes(cmd);
   const possibleDuplicates = new Set<number>();
-  const interrupted = new SensorReadCancelled("Nano read cancelled for Stop");
+  const interrupted = new SensorReadCancelled(
+    "Nano command cancelled for Stop",
+  );
   return (cmd, arg) => {
     if (cmd === Cmd.Stop) {
       stopsQueued++;
-      interruptRead?.();
-    }
+      interruptResponse?.();
+    } else if (stopsQueued) return Promise.reject(interrupted);
     const result = queue.then(async () => {
-      if (cmd === Cmd.Stop) stopsQueued--;
       if (closed) throw Error("Connection lost");
-      if (readOnly(cmd) && stopsQueued) throw interrupted;
+      if (cmd !== Cmd.Stop && stopsQueued) throw interrupted;
       let awaitingWrite = false;
       const name = "Nano " + Cmd[cmd];
       let retryTimer: number | undefined;
@@ -285,11 +303,14 @@ export async function connectNano(
         };
         const send = async () => {
           await write();
-          if (!readOnly(cmd) || closed) return;
+          // A pending GATT write must finish, but Stop need not wait for
+          // the Nano's application-level reply, even to Start or Set.
+          if (cmd === Cmd.Stop || closed) return;
+          interruptResponse = () => abort?.(interrupted);
+          if (stopsQueued) return interruptResponse();
+          if (!readOnly(cmd)) return;
           // Only retry an acknowledged request with a missing response.
           // Never overlap Bluetooth writes or extend the original deadline.
-          interruptRead = () => abort?.(interrupted);
-          if (stopsQueued) return interruptRead();
           const missing = await Promise.race([
             response.then(() => false),
             new Promise<boolean>((resolve) => {
@@ -301,10 +322,10 @@ export async function connectNano(
           possibleDuplicates.add(cmd);
           rx.data = [];
           log(name + " retry 1/1 · no complete reply", new Uint8Array());
-          interruptRead = undefined;
+          interruptResponse = undefined;
           await write();
-          interruptRead = () => abort?.(interrupted);
-          if (stopsQueued) interruptRead();
+          interruptResponse = () => abort?.(interrupted);
+          if (stopsQueued) interruptResponse();
         };
         const [reply] = await timed(
           "Nano " + Cmd[cmd],
@@ -318,7 +339,6 @@ export async function connectNano(
           possibleDuplicates.add(cmd);
           throw e;
         }
-        closed = true;
         log(
           name +
             " failed: " +
@@ -328,18 +348,21 @@ export async function connectNano(
             (retry ? " after retry" : ""),
           new Uint8Array(),
         );
-        device.gatt?.disconnect();
+        if (!closed) {
+          close();
+          device.gatt?.disconnect();
+        }
         throw e;
       } finally {
         clearTimeout(retryTimer);
-        interruptRead = undefined;
+        interruptResponse = undefined;
         pending = abort = undefined;
       }
     });
-    queue = result.then(
-      () => {},
-      () => {},
-    );
+    const done = () => {
+      if (cmd === Cmd.Stop) stopsQueued--;
+    };
+    queue = result.then(done, done);
     return result;
   };
 }

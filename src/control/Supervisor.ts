@@ -1,6 +1,7 @@
 import { NanoClient } from "../ble/NanoClient";
 import { Cmd, celsius } from "../protocol/nano";
 import { limit, type Setup } from "./Controller";
+import { cap } from "./Planner";
 export class Override extends Error {}
 export class Supervisor {
   private epoch = 0;
@@ -28,34 +29,64 @@ export class Supervisor {
     };
     if (
       cfg &&
-      !(target >= cfg.target && target <= limit(cfg.target, cfg.boost))
+      !(
+        target >= cfg.target &&
+        target <=
+          (fallback
+            ? cfg.target
+            : cfg.calibration
+              ? limit(cfg.target, cfg.boost)
+              : cap(cfg))
+      )
     )
       throw Error("Outside feedback limits");
     if (fallback && (start || !cfg || target !== cfg.target))
       throw Error("Invalid fallback");
     if (!(target >= 0 && target <= celsius(180)))
       throw Error("Target outside limits");
-    const { fault, motor } = await n.readings();
-    if (fault) {
-      this.fault = true;
-      await this.stop();
-      throw Error("Check water level and cooker");
-    }
-    if (start && cfg?.calibration && motor !== 0)
-      throw new Override("Calibration requires an idle Nano");
+    check();
+    const readMotor = async () => {
+      const { fault, motor } = await n.readings();
+      if (fault) {
+        this.fault = true;
+        await this.stop();
+        throw Error("Check water level and cooker");
+      }
+      check();
+      return motor;
+    };
+    const unknownUnit = n.unit === null,
+      rev = n.revision;
+    let motor = await readMotor();
+    check();
     await n.units();
     check();
-    const rev = n.revision;
-    if (
-      expected !== undefined &&
-      Math.abs((await n.target()) - expected) > 0.04
-    )
-      throw new Override("External change");
+    // A cold connection cannot resolve ambiguous bath packets until units are known.
+    if (unknownUnit) motor = await readMotor();
+    if (!fallback && n.needsScale)
+      throw Error("Verify the Nano bath display first.");
+    if (start && motor !== 0)
+      throw new Override("Wait for an idle Nano before starting.");
+    if (!start && cfg && !fallback) {
+      if (motor === 0) throw new Override("Nano motor stopped.");
+      if (motor === undefined || !(motor > 0))
+        throw Error("Missing Nano motor reading");
+    }
     check();
+    if (expected !== undefined) {
+      const previous = await n.target();
+      check();
+      if (!(Math.abs(previous - expected) <= 0.04))
+        throw new Override(
+          "Nano setpoint changed manually. Confirm before continuing.",
+        );
+    }
     if (n.revision !== rev) throw Error("Unit changed");
-    await n.set(target);
+    await n.set(target, fallback);
+    check();
     for (let attempt = 0; attempt < 2; attempt++) {
       await n.units();
+      check();
       const actual = await n.target();
       check();
       if (rev !== n.revision) throw Error("Unit changed");

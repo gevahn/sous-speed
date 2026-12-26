@@ -1,6 +1,4 @@
 import { temperature } from "./temperature";
-const canvas = document.querySelector("canvas")!;
-const range = document.querySelector("select")!;
 type Point = [number, ...(number | undefined)[]];
 const points: Point[] = [];
 let forecast: Point[] = [];
@@ -15,11 +13,14 @@ export function trajectory(path: number[]) {
   ]);
 }
 export function plot(f: boolean, ...data: (number | undefined)[]) {
+  const canvas = document.querySelector<HTMLCanvasElement>(".chart canvas")!;
+  const range = document.querySelector<HTMLSelectElement>("#range")!;
   const now = Date.now(),
     minutes = +range.value,
     span = minutes * 60000;
   if (data.length) points.push([now, ...data]);
   while (points.length && points[0][0] < now - 3600000) points.shift();
+  if (!canvas.clientWidth) return;
   const rows = points.filter((p) => now - p[0] <= span).concat(forecast);
   const future = Math.max(0, (forecast.at(-1)?.[0] ?? now) - now);
   draw(canvas, rows, f, now, span, future);
@@ -50,7 +51,7 @@ export function sessionPoints(lines: string[], includeCore: boolean): Point[] {
       number(readback),
     ]);
   }
-  return rows;
+  return rows.sort((a, b) => a[0] - b[0]);
 }
 
 export function plotSession(
@@ -59,6 +60,7 @@ export function plotSession(
   f: boolean,
   gap = 7500,
 ) {
+  if (!rows.length) return;
   const start = rows[0][0],
     span = Math.max(1000, rows[rows.length - 1][0] - start);
   draw(target, rows, f, start + span, span, 0, true, gap);
@@ -77,22 +79,21 @@ function draw(
   const ctx = canvas.getContext("2d")!;
   const minutes = span / 60000;
   const unit = temperature(f ? "F" : "C").fromC;
-  const values = rows.flatMap((p) =>
-    p
-      .slice(1)
-      .filter((n): n is number => n !== undefined)
-      .map(unit),
-  );
-  if (!history) document.getElementById("empty")!.hidden = !!values.length;
-  const min = values.length
-    ? Math.floor((Math.min(...values) - 3) / 5) * 5
-    : f
-      ? 40
-      : 10;
+  let low = Infinity,
+    high = -Infinity;
+  for (const p of rows) {
+    for (let i = 1; i < p.length; i++) {
+      const v = p[i];
+      if (v === undefined || !Number.isFinite(v)) continue;
+      low = Math.min(low, unit(v));
+      high = Math.max(high, unit(v));
+    }
+  }
+  const populated = low !== Infinity;
+  if (!history) document.getElementById("empty")!.hidden = populated;
+  const min = populated ? Math.floor((low - 3) / 5) * 5 : f ? 40 : 10;
   const step =
-    Math.ceil(
-      ((values.length ? Math.max(...values) + 3 : f ? 160 : 70) - min) / 20,
-    ) * 5;
+    Math.ceil(((populated ? high + 3 : f ? 160 : 70) - min) / 20) * 5;
   const w = canvas.clientWidth,
     h = canvas.clientHeight,
     d = devicePixelRatio;
@@ -128,18 +129,21 @@ function draw(
     ctx.lineWidth = 2;
     ctx.setLineDash(j >= 2 ? [6, 4] : []);
     ctx.beginPath();
-    let last = 0;
+    let last = -Infinity;
     for (const p of rows) {
       const v = p[j + 1];
-      if (v === undefined) {
-        last = 0;
+      if (v === undefined || !Number.isFinite(v)) {
+        last = -Infinity;
         continue;
       }
       const x = w - 4 - ((now + future - p[0]) / (span + future)) * (w - 42),
         y = 10 + (1 - (unit(v) - min) / (4 * step)) * (h - 38);
-      if (p[0] - last > (j === 3 ? 45000 : gap)) ctx.moveTo(x, y);
-      else ctx.lineTo(x, y);
-      if (p === rows.at(-1)) ctx.fillRect(x - 2, y - 2, 4, 4);
+      if (p[0] - last > (j === 3 ? 45000 : gap)) {
+        ctx.moveTo(x, y);
+        ctx.fillRect(x - 2, y - 2, 4, 4);
+      } else ctx.lineTo(x, y);
+      if (p === rows.at(-1) || (!history && j < 3 && p === points.at(-1)))
+        ctx.fillRect(x - 2, y - 2, 4, 4);
       last = p[0];
     }
     ctx.stroke();

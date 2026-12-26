@@ -131,7 +131,7 @@ export function estimate(
   const embedded = first.t
     .slice(0, first.meatCount ?? 6)
     .filter((v) => v >= -20 && v <= 100 && first.bath - v > 1);
-  if (embedded.length >= 3 && Math.max(...embedded) - seed > 3)
+  if (embedded.length >= 3 && Math.max(...embedded) - Math.min(...embedded) > 3)
     return warmFit(history, hint, diffusivity);
   const inside = last.t
     .slice(0, last.meatCount)
@@ -180,6 +180,7 @@ export function estimate(
       bestCenter = 0,
       local = Infinity;
     function candidate(center: number, step: number) {
+      if (step < 2 || step > 20 || center < -1) return;
       if (last.locked !== undefined && Math.abs(center - last.locked) > 0.5)
         return;
       let sum = 0,

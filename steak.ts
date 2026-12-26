@@ -51,7 +51,8 @@ function run(
     r.exact !== null &&
     r.exact >= 45 &&
     r.exact <= 60 &&
-    fahrenheit(r.peak) < 131;
+    fahrenheit(r.peak) < 131 &&
+    !r.reason;
   rows.push(
     [
       name,

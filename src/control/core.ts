@@ -28,7 +28,8 @@ export class CoreTracker {
   usable = false;
   reacquired = false;
   private pending:
-    { at: number; last: number; v: number; count: number } | undefined;
+    | { at: number; last: number; min: number; max: number; count: number }
+    | undefined;
   read(v: number, mode: number, prediction: number, now: number) {
     this.usable = false;
     this.reacquired = false;
@@ -48,11 +49,13 @@ export class CoreTracker {
         !p ||
         now - p.last > 10000 ||
         now - p.at > 20000 ||
-        !valid(v, p.v, mode, prediction)
+        !valid(v, p.min, mode, prediction) ||
+        !valid(v, p.max, mode, prediction)
       ) {
-        this.pending = { at: now, last: now, v, count: 1 };
+        this.pending = { at: now, last: now, min: v, max: v, count: 1 };
       } else if (now - p.last >= 1000) {
-        p.v = v;
+        p.min = Math.min(p.min, v);
+        p.max = Math.max(p.max, v);
         p.last = now;
         p.count++;
       }

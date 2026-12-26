@@ -8,6 +8,7 @@ import {
   Cmd,
   celsius,
   nanoFaults,
+  value,
 } from "./protocol/nano";
 import { temperatures, probe } from "./protocol/probe";
 import { Supervisor } from "./control/Supervisor";
@@ -43,8 +44,13 @@ it("frames Nano vectors at every split", () => {
 it("separates timer and target flags from Nano protection faults", () => {
   expect(nanoFaults(2 | 4 | 512 | 8192)).toBe("");
   const state = status(hex("00 1b 08 02 10 86 05"));
+  expect(status(hex("08 02 10 86 05"))).toEqual(state);
   expect(nanoFaults(state.alerts)).toBe("heater over-temperature");
   expect(nanoFaults(256 | 64)).toBe("motor stuck, triac over-temperature");
+});
+it("rejects out-of-range protobuf values without wrapping them to a valid unit", () => {
+  expect(() => value(hex("08 81 80 80 80 10"))).toThrow();
+  expect(value(hex("08 ff ff ff ff ff ff ff ff ff 01"))).toBe(-1);
 });
 it("decodes Nano status with and without header", () => {
   expect(sensor(hex("08 a8 04 10 00 18 00")).reading).toBe(55.2);
@@ -54,6 +60,9 @@ it("decodes Nano status with and without header", () => {
       status(hex(header + "0a 07 08 a8 04 10 00 18 00 12 04 08 00 10 20")),
     ).toEqual({ water: 55.2, alerts: 32, previous: 0 });
   expect(() => sensor(hex("08 80"))).toThrow();
+  // 32°F must never convert to a false "idle" motor or "no leak".
+  expect(() => sensor(hex("08 20 10 07 18 07"))).toThrow();
+  expect(() => sensor(hex("08 20 10 07 18 06"))).toThrow();
 });
 it("unpacks Combustion temperatures, flags and extensions", () => {
   const t = hex("89 00 da 00 d7 0d 07 33 05 d5 18 74 1a");
@@ -67,6 +76,7 @@ it("unpacks Combustion temperatures, flags and extensions", () => {
   b[22] = 255;
   expect(probe(b)).toMatchObject({
     core: 0,
+    reportedCore: 0,
     low: true,
     surface: 6,
     ambient: 7,
@@ -82,7 +92,8 @@ it("guards manual starts and verifies setpoint before starting", async () => {
   const s = new Supervisor(
     new NanoClient(async (cmd, arg) => {
       commands.push(cmd);
-      if (cmd === Cmd.Sensors) return hex("0a 07 08 a8 04 10 00 18 00");
+      if (cmd === Cmd.Sensors)
+        return hex("0a 07 08 a8 04 10 00 18 00 0a 06 08 00 10 02 18 07");
       if (cmd === Cmd.Set) raw = arg!;
       return Uint8Array.from(
         integer(cmd === Cmd.Units ? unit : mismatch ? 500 : raw),

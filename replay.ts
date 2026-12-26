@@ -13,25 +13,48 @@ const cols = header.split(",");
 const history: Reading[] = [];
 let origin = 0;
 let prior: ReturnType<typeof estimate> | undefined;
-const tracker = new CoreTracker();
+let tracker = new CoreTracker();
+let lastTime = -Infinity;
+let reacquiring = false;
 console.log(
   "second,centerC,tauS,rmseC,uncertaintyC,good,quarterInchC,coreSensor,source,probeStatus",
 );
 for (const line of lines) {
   const cells = line.split(",");
   const get = (name: string) => cells[cols.indexOf(name)];
-  if (get("state") === "Preheat" || !get("bath")) continue;
+  if (
+    get("state") === "Preheat" ||
+    get("controlMode") === "Calibration" ||
+    !get("bath") ||
+    !Number.isFinite(+get("bath"))
+  )
+    continue;
   const now = Date.parse(get("time")) / 1000;
   const t = Array.from({ length: 8 }, (_, i) => get("T" + (i + 1)));
-  if (!Number.isFinite(now) || !t.every((x) => x && Number.isFinite(+x)))
+  if (
+    !Number.isFinite(now) ||
+    now <= lastTime ||
+    !t.every((x) => x && Number.isFinite(+x))
+  )
     continue;
-  if (!origin) origin = now;
+  lastTime = now;
   const values = t.map(Number),
     meatCount = Number(get("meatCount") || 6),
     locked = get("lockedCoreSensor")
       ? Number(get("lockedCoreSensor")) - 1
       : undefined,
     core = coreIndex(values, meatCount, locked);
+  // CSV rows can be much farther apart than BLE reads. Honor the live
+  // tracker's explicit confirmation instead of requiring three more rows.
+  const confirmed =
+    get("state") === "Core reacquired" ||
+    get("probeStatus") === "Core reacquired";
+  const reset =
+    (confirmed && !reacquiring) ||
+    (history.length > 0 && history.at(-1)!.locked !== locked);
+  reacquiring = confirmed;
+  if (reset) tracker = new CoreTracker();
+  if (get("probeStatus")?.startsWith("Core jump")) continue;
   if (
     !tracker.read(
       values[core],
@@ -41,7 +64,11 @@ for (const line of lines) {
     )
   )
     continue;
-  if (tracker.reacquired) history.length = 0;
+  if (!origin) origin = now;
+  if (reset || tracker.reacquired) {
+    history.length = 0;
+    prior = undefined;
+  }
   if (
     history.length &&
     now - origin - history.at(-1)!.time < sampleInterval(prior, history) &&
@@ -55,7 +82,13 @@ for (const line of lines) {
     meatCount,
     locked,
   });
-  const fit = estimate(history);
+  const alpha = Number(get("diffusivityMM2s")),
+    hint = Number(get("thicknessMM"));
+  const fit = estimate(
+    history,
+    hint >= 15 && hint <= 75 ? hint : undefined,
+    alpha > 0 && Number.isFinite(alpha) ? alpha : undefined,
+  );
   prior = fit;
   console.log(
     [

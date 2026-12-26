@@ -1,6 +1,6 @@
 minute,setF,bathF,centerF,estimatedF,phase,fitGood
 0,141.260,141.260,40.000,40.280,Boost,false
-0.5,141.260,141.260,40.000,40.490,Boost,true
+0.5,141.260,141.260,40.000,40.499,Boost,true
 1,141.260,141.260,40.000,40.298,Boost,true
 1.5,141.260,141.260,40.011,40.276,Boost,true
 2,141.260,141.260,40.080,40.311,Boost,true

@@ -33,7 +33,16 @@ function fields(bytes: Uint8Array) {
       if (i >= bytes.length) break;
       const b = bytes[i++];
       v |= BigInt(b & 127) << shift;
-      if (b < 128) return Number(BigInt.asIntN(32, v));
+      if (b < 128) {
+        // Accept uint32 and sign-extended int32 only. Truncating larger
+        // values could turn a malformed unit or setpoint into a valid one.
+        if (
+          v > 0xffffffffn &&
+          (v < 0xffffffff80000000n || v > 0xffffffffffffffffn)
+        )
+          throw Error("Varint outside 32-bit range");
+        return Number(BigInt.asIntN(32, v));
+      }
     }
     throw Error("Invalid varint");
   }
@@ -67,7 +76,12 @@ export function sensor(bytes: Uint8Array) {
     unit = f.num(2),
     type = f.num(3);
   const scaled = raw / [10, 10, 1, 1, 100, 100, 1, 1][unit];
-  if (!Number.isFinite(scaled) || (type === 0 && (unit === 2 || unit === 3)))
+  if (
+    !Number.isFinite(scaled) ||
+    (type === 0 && (unit === 2 || unit === 3)) ||
+    (type === 7 && (unit !== 2 || raw < 0)) ||
+    ((type === 5 || type === 6) && unit !== 3)
+  )
     throw Error("Unexpected sensor unit");
   return {
     type,
@@ -92,7 +106,7 @@ export function nanoFaults(flags: number) {
 export function status(bytes: Uint8Array) {
   const f = fields(bytes[0] === 0 ? bytes.slice(2) : bytes);
   // The AN400 can send SYSTEM_ALERT_VECTOR as two bare varints.
-  if (bytes[0] === 0 && bytes[1] === 27 && !f.list(2).length)
+  if ((bytes[0] !== 0 || bytes[1] === 27) && !f.list(2).length)
     return { water: undefined, alerts: f.num(2), previous: f.num(1) };
   const a = fields(f.list(2)[0]);
   return {

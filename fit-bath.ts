@@ -3,6 +3,7 @@ import { curve } from "./src/control/cooling";
 import { slope, type Point } from "./src/control/Controller";
 import { fahrenheit } from "./src/temperature";
 
+if (!process.argv[2]) throw Error("Provide a 10 L pot calibration CSV path");
 const [head, ...lines] = readFileSync(process.argv[2], "utf8")
   .trim()
   .split(/\r?\n/);
@@ -12,6 +13,8 @@ let cut = -1;
 for (const line of lines) {
   const fields = line.split(",");
   const get = (name: string) => fields[header.indexOf(name)]?.trim();
+  if (get("controlMode") && get("controlMode") !== "Calibration")
+    throw Error("Expected a pot calibration, not a cook");
   const t = Date.parse(get("time")) / 1000;
   if (
     !get("bath") ||

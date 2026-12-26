@@ -3,15 +3,41 @@ import { temperature, celsius, type Temperature } from "./temperature";
 import { coolingAt, type Bath } from "./control/cooling";
 export function panes(mock: boolean) {
   const key = "sous-speed:v2:" + (mock ? "demo" : "live");
+  const warning = document.createElement("p");
+  warning.setAttribute("role", "alert");
+  warning.hidden = true;
+  document.getElementById("note")!.before(warning);
+  function storageWarning(message: string) {
+    warning.hidden = false;
+    if (warning.textContent !== message) warning.textContent = message;
+  }
+  function unreadable() {
+    if (!warning.hidden) return;
+    storageWarning(
+      "Some saved data could not be read. Check the cooker and verify your settings before continuing.",
+    );
+  }
   function get<T>(name: string, fallback: T): T {
-    return JSON.parse(localStorage.getItem(key + name) ?? "null") ?? fallback;
+    try {
+      const value = JSON.parse(localStorage.getItem(key + name) ?? "null");
+      if (value == null) return fallback;
+      if (typeof fallback !== "string" || typeof value === "string")
+        return value;
+    } catch {
+      // Storage access itself can throw when blocked by the browser.
+    }
+    unreadable();
+    return fallback;
   }
   function save(name: string, value: unknown) {
     try {
       localStorage.setItem(key + name, JSON.stringify(value));
+      return true;
     } catch {
-      document.getElementById("info")!.textContent =
-        "Storage full. Export and delete older logs.";
+      storageWarning(
+        "Storage is full or unavailable. Changes may be lost on reload. Export logs before leaving.",
+      );
+      return false;
     }
   }
   const note = document.querySelector("#note")!;
@@ -23,16 +49,16 @@ export function panes(mock: boolean) {
 <article class="pane" id="cook" hidden>
 <div class="row">Automatic control <small id="phase">Idle</small></div>
 <p id="modeInfo"></p><div id="autoSetup" hidden>
-<strong>Before automatic control</strong>
+<strong>Next step</strong>
 <p id="checksNeeded"></p>
 <button id="goChecks">Open calibration</button>
 </div>
-<div class="fields foodFields">
+<div id="recipe"><div class="fields foodFields">
 <label>Protein<select id="protein"><option>Beef</option><option>Chicken</option></select></label>
 <label>Cut<select id="cut"></select></label>
 <label>Doneness<select id="doneness"></select></label>
 </div>
-<p id="cutTip"></p>
+<div id="cookTarget"></div><p id="cutTip"></p>
 <div id="tradeoff">
 <div class="row"><label for="boost">Speed &amp; evenness</label><b id="balance"></b></div>
 <input id="boost" type="range" min="8" max="18" step="1" value="10" aria-describedby="speed">
@@ -48,8 +74,8 @@ export function panes(mock: boolean) {
 <details class="placement"><summary>Probe placement · 25–35° from flat</summary>
 <svg viewBox="0 0 320 135" role="img" aria-label="Probe at 30 degrees into the thickest section with tip beyond center"><rect x="10" y="53" width="300" height="76" rx="32" fill="#ebafa0"/><path d="M15 91H305" stroke="#9b4935" stroke-dasharray="5 4"/><path d="M106 109L264 18" stroke="#363e44" stroke-width="7"/><path d="M224 41L282 8" stroke="#ecac21" stroke-linecap="round" stroke-width="13"/><path d="M112 105L225 40" stroke="white" stroke-width="4" stroke-dasharray="3 13"/><text x="126" y="41" font-size="15">30°</text></svg>
 <p>Use the thickest part. Insert just past the middle. Choose a cap you can accept at the thinnest part. Tie uneven roasts and keep pieces apart. If you can’t reach the coldest point use a constant bath.</p></details>
-<p id="profile"></p><p id="remind" role="status"></p>
-<p id="limits"></p><div class="meta">Commanded setpoint <b id="suggest">—</b></div><div class="meta">Estimated time to target <b id="eta">—</b></div>
+</div><p id="profile"></p><p id="remind" role="status"></p>
+<p id="limits"></p><button id="begin">Start automatic</button><div id="tracking"><div class="livePair"><span>Bath <b id="liveBath"></b></span><span>Core <b id="liveCore"></b></span></div><div class="meta">Commanded setpoint <b id="suggest">—</b></div><div class="meta">Estimated time to target <b id="eta">—</b></div>
 <div id="corePanel" hidden>
 <div class="row">Core sensor <small id="lockState"></small></div>
 <p id="coreHelp"></p>
@@ -57,8 +83,8 @@ export function panes(mock: boolean) {
 <button id="autoCore" hidden>Use coldest again</button>
 </div>
 <p id="guide" role="status"></p>
-<button id="begin">Start automatic</button><button id="insert" hidden>Food added · Begin tracking</button><button hidden id="dial">Simulate knob override</button><button id="finish" hidden>End session and stop</button><button id="loss" hidden>Simulate cooker disconnect</button>
-<p>Reaching the target does not confirm pasteurization.</p>
+<button id="insert" hidden>Food added · Begin tracking</button><button hidden id="dial">Simulate knob override</button><button id="loss" hidden>Simulate cooker disconnect</button>
+</div><p>Reaching the target does not confirm pasteurization.</p>
 </article>
 <article class="pane" id="cal" hidden>
 <div class="row">Hardware testing <small id="count"></small></div>
@@ -94,16 +120,39 @@ export function panes(mock: boolean) {
   const field = (id: string) => document.getElementById(id) as HTMLInputElement;
   field("probeDots").innerHTML = Array.from(
     { length: 8 },
-    (_, i) => `<g id="dot${i}" transform="translate(${i === 7 ? 298 : 24 + 33 * i} 37)">
+    (
+      _,
+      i,
+    ) => `<g id="dot${i}" transform="translate(${i === 7 ? 298 : 24 + 33 * i} 37)">
     <text y="-22" text-anchor="middle">T${i + 1}</text>
     <path d="M0 -18V-10" stroke="#b3b6ae"/>
     <circle class="lockRing" r="10"/><circle class="spot" r="5.5"/>
   </g>`,
   ).join("");
   function tab(page: string) {
-    if (page === "cook" || page === "manual")
+    const manual = page === "manual";
+    const controls = document.querySelector<HTMLElement>(".control")!;
+    controls.hidden = !manual;
+    document.querySelector<HTMLElement>(".chart")!.hidden =
+      !manual && page !== "cook";
+    if (page === "cook") field("cookTarget").append(field("targetControls"));
+    else controls.querySelector(".row")!.after(field("targetControls"));
+    if (manual) field("start").after(field("stop"));
+    else field("info").before(field("stop"));
+    if (manual || page === "cook") {
       document.querySelector(".tabs")!.after(field("instruments"));
-    else field("scaleCard").before(field("instruments"));
+      field("instruments").after(
+        field("scaleCard"),
+        document.querySelector(".bleHelp")!,
+      );
+      if (!mock) save("home", page);
+    } else {
+      field("logs").after(
+        field("instruments"),
+        field("scaleCard"),
+        document.querySelector(".bleHelp")!,
+      );
+    }
     for (const id of ["cook", "cal", "logs"]) field(id).hidden = page !== id;
     for (const b of document.querySelectorAll<HTMLButtonElement>("[data-page]"))
       b.classList.toggle("chosen", b.dataset.page === page);
@@ -115,10 +164,11 @@ export function panes(mock: boolean) {
         logs: "Cook logs",
       } as Record<string, string>
     )[page];
+    document.dispatchEvent(new Event("pagechange"));
   }
   for (const b of document.querySelectorAll<HTMLButtonElement>("[data-page]"))
     b.onclick = () => tab(b.dataset.page!);
-  tab("manual");
+  tab(mock || get<string>("home", "cook") === "manual" ? "manual" : "cook");
 
   function update() {
     save("notes", field("notes").value);
@@ -132,7 +182,31 @@ export function panes(mock: boolean) {
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   }
-  const pots = get<Record<string, Bath>>("baths2", {});
+  const pots: Record<string, Bath> = Object.create(null);
+  const stored = get<Record<string, Bath>>("baths2", {});
+  function validBath(name: string, b: Bath) {
+    return (
+      name.trim() &&
+      !(name in Object.prototype) &&
+      b &&
+      typeof b.container === "string" &&
+      b.container.trim() &&
+      Number.isFinite(b.litres) &&
+      b.litres >= 6 &&
+      b.litres <= 12 &&
+      [b.lid, b.sleeve, b.fan].every((v) => typeof v === "boolean") &&
+      Number.isFinite(b.rate) &&
+      b.rate > 0 &&
+      Number.isFinite(b.gradient) &&
+      b.gradient >= 0
+    );
+  }
+  if (typeof stored !== "object" || Array.isArray(stored)) unreadable();
+  else
+    for (const [name, bath] of Object.entries(stored)) {
+      if (validBath(name, bath)) pots[name] = bath;
+      else unreadable();
+    }
   let scale = temperature("F");
   function setScale(d: Temperature) {
     scale = d;
@@ -150,7 +224,8 @@ export function panes(mock: boolean) {
     drawPots();
     for (const name of Object.keys(pots))
       field("pot").append(new Option(name, name));
-    field("pot").value = get("selected2", "");
+    const selected = get("selected2", "");
+    field("pot").value = Object.hasOwn(pots, selected) ? selected : "";
     syncVolume();
   }
   function drawPots() {
@@ -187,15 +262,29 @@ export function panes(mock: boolean) {
   };
   refresh();
   function record(name: string, rate: Bath) {
-    if (!name || name in Object.prototype) throw Error("Choose another name");
+    if (!validBath(name, rate) || !save("baths2", { ...pots, [name]: rate }))
+      return false;
     pots[name] = rate;
     save("selected2", name);
-    save("baths2", pots);
     refresh();
     update();
+    return true;
   }
   type Log = { id: string; title: string; lines: string[] };
-  const history = get<Log[]>("history", []);
+  const savedLogs = get<Log[]>("history", []);
+  const history = Array.isArray(savedLogs)
+    ? savedLogs.filter(
+        (h) =>
+          h &&
+          typeof h.id === "string" &&
+          Number.isFinite(Date.parse(h.id)) &&
+          typeof h.title === "string" &&
+          Array.isArray(h.lines) &&
+          h.lines.every((line: unknown) => typeof line === "string"),
+      )
+    : [];
+  if (!Array.isArray(savedLogs) || savedLogs.length !== history.length)
+    unreadable();
   let active: Log | undefined;
   const panel = document.createElement("div");
   const chart = document.createElement("canvas");
@@ -217,7 +306,7 @@ export function panes(mock: boolean) {
       " samples" +
       (bath.length
         ? " · Peak bath " +
-          scale.format(Math.max(...bath)) +
+          scale.format(bath.reduce((a, b) => Math.max(a, b))) +
           " · Final " +
           scale.format(bath[bath.length - 1])
         : "");
@@ -247,8 +336,14 @@ export function panes(mock: boolean) {
       del.disabled = active === h;
       del.onclick = () => {
         if (h !== active && confirm("Delete this log?")) {
+          if (
+            !save(
+              "history",
+              history.filter((item) => item !== h),
+            )
+          )
+            return;
           history.splice(history.indexOf(h), 1);
-          save("history", history);
           list();
         }
       };
@@ -283,7 +378,7 @@ export function panes(mock: boolean) {
       title,
       id: new Date().toISOString(),
       lines: [
-        "time,T1,T2,T3,T4,T5,T6,T7,T8,coreSensor,bath,sent,readback,state,alerts,suggested,probeEstimate,center,tauSeconds,fitRMSE,uncertainty,quarterInch,probeSeconds,cut,diffusivityMM2s,requestedBoostF,controlMode,reportedCoreSensor,meatCount,probeMode,predictionState,probeStatus,fitSource,fitGood,lockedCoreSensor",
+        "time,T1,T2,T3,T4,T5,T6,T7,T8,coreSensor,bath,sent,readback,state,alerts,suggested,probeEstimate,center,tauSeconds,fitRMSE,uncertainty,quarterInch,probeSeconds,cut,diffusivityMM2s,requestedBoostF,controlMode,reportedCoreSensor,meatCount,probeMode,predictionState,probeStatus,fitSource,fitGood,lockedCoreSensor,thicknessMM",
       ],
     };
     history.unshift(active);
@@ -292,7 +387,11 @@ export function panes(mock: boolean) {
   }
   function row(values: unknown[]) {
     if (active) {
-      active.lines.push([new Date().toISOString(), ...values].join(","));
+      // Keep a single record per line for the graph and replay readers.
+      const cells = values.map((v) =>
+        typeof v === "string" ? v.replace(/[,\r\n]/g, " ") : v,
+      );
+      active.lines.push([new Date().toISOString(), ...cells].join(","));
       save("history", history);
     }
   }

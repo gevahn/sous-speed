@@ -10,6 +10,52 @@ import {
   temperature,
 } from "./temperature";
 
+it("does not interpret a pending bath reading across a unit change", async () => {
+  const water = [...integer(6000), 16, 4, 24, 0];
+  const nano = new NanoClient(async () =>
+    Uint8Array.from([10, water.length, ...water]),
+  );
+  nano.unit = 1;
+  nano.bathScale = "F";
+  const reading = nano.readings();
+  nano.invalidate();
+  await expect(reading).rejects.toThrow("Units changed");
+});
+it("allows only fallback with verified setpoint units and provisional bath scale", async () => {
+  const water = [...integer(14000), 16, 4, 24, 0];
+  const writes: number[] = [];
+  const nano = new NanoClient(async (cmd, arg) => {
+    if (cmd === Cmd.Set) writes.push(arg!);
+    return Uint8Array.from(
+      cmd === Cmd.Units ? integer(1) : [10, water.length, ...water],
+    );
+  });
+  expect((await nano.readings()).water).toBe(60);
+  expect(nano.needsScale).toBe(true);
+  await expect(nano.set(55, true)).rejects.toThrow("Unknown units");
+  await nano.units();
+  await nano.readings();
+  await expect(nano.set(60)).rejects.toThrow("Verify");
+  await nano.set(55, true);
+  expect(writes).toEqual([1310]);
+});
+it("cannot mask a water fault or accept conflicting water or motor sensors", async () => {
+  const sensor = (raw: number, tag: number, type: number) => {
+    const entry = [...integer(raw), 16, tag, 24, type];
+    return [10, entry.length, ...entry];
+  };
+  const water = sensor(6000, 4, 0);
+  const read = (...extra: number[][]) =>
+    new NanoClient(async () =>
+      Uint8Array.from([...water, ...extra.flat()]),
+    ).readings();
+  expect((await read(sensor(0, 3, 5), sensor(1, 3, 5))).fault).toBe(true);
+  await expect(read(water)).rejects.toThrow("Duplicate Nano sensor");
+  await expect(read(sensor(0, 2, 7), sensor(1500, 2, 7))).rejects.toThrow(
+    "Duplicate Nano sensor",
+  );
+});
+
 it.each([0, 1])(
   "normalizes probe and Nano temperatures and writes native targets for Nano unit %i",
   async (unit) => {

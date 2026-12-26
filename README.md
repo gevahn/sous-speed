@@ -4,6 +4,14 @@
 
 Experimental Anova Nano controller with a Combustion Predictive Thermometer. Hardware has not been validated. Use plain water first and stay with the equipment. A dropped connection, background tab or dead phone can leave the heater running at its last setpoint. Stop at the cooker if in doubt.
 
+## Repeat a cook
+
+Open **Cook**. Connect the Nano and probe, or tap **Reconnect both devices** when the browser makes both saved devices available. The app remembers the last Cook or Manual tab on this browser. Manual temperature changes are separate from the recipe.
+
+Check the cut, target, pot, thickness and speed. **Start automatic** shows the setup before heating. During preheat choose a different in-meat channel if the coldest reading is in air. When the bath is ready, add the food and tap **Food added · Lock T…**. The app keeps that sensor until the session ends. **Stop** stays available across tabs. Confirm the motor has stopped on the cooker.
+
+A paused session can resume at the final target only. Stop clears the session. Reconnecting an interrupted session can restore its final setpoint but never sends Start by itself. Only one tab at a time can own each device in browsers with Web Locks.
+
 ## Fan-cooled steak preset
 
 Under Cook, choose **1½-inch steak · 10 L with fan**. It sets 130°F, a 1½-inch thickness hint and up to 12°F of headroom. It expects one steak starting near 40°F and an open, unsleeved 10 L tub with a continuously running fan. Keep the fan and cord clear of water. Calibrate that exact setup first. A different fan or water level changes the expected time. The preset uses the planner with a slower ramp. Changing profiles does not send a command.

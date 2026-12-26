@@ -1,4 +1,14 @@
 import { coreIndex } from "../control/core";
+// Countdown, oldest log index and firmware extensions may change without a
+// new measurement. Preserve mode, placement and battery transitions.
+export function sameProbeSample(
+  previous: Uint8Array | undefined,
+  b: Uint8Array,
+) {
+  if (!previous || previous.length < 30 || b.length < 30) return false;
+  for (let i = 4; i <= 22; i++) if (previous[i] !== b[i]) return false;
+  return (previous[23] & 15) === (b[23] & 15);
+}
 export function temperatures(bytes: Uint8Array) {
   if (bytes.length !== 13) throw Error("Expected 13 bytes");
   let n = 0n;
@@ -32,7 +42,7 @@ export function probe(b: Uint8Array, locked?: number) {
     newest: view.getUint32(4, true),
     t,
     core,
-    reportedCore: index,
+    reportedCore: index < 6 ? index : 0,
     meatCount,
     surface,
     ambient,

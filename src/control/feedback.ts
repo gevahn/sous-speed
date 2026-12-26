@@ -50,6 +50,11 @@ export function update(
     history.push(row);
     const fit = estimate(history, hint, cfg.diffusivity);
     state.fit = fit;
+    // Compare readings from the same instant. Fits are held between updates
+    // and can lag a rapidly warming probe by up to thirty seconds.
+    if (Number.isFinite(probe) && Math.abs(fit.center - probe!) > 1.5 / 1.8)
+      state.disagree = state.disagree < 0 ? t : state.disagree;
+    else state.disagree = -1;
     if (!fit.good) state.bad = state.bad < 0 ? t : state.bad;
     else state.bad = -1;
     if (phase !== "Hold") {
@@ -62,10 +67,7 @@ export function update(
       }
     }
   }
-  const fit = state.fit!;
-  if (probe !== undefined && Math.abs(fit.center - probe) > 1.5 / 1.8)
-    state.disagree = state.disagree < 0 ? t : state.disagree;
-  else state.disagree = -1;
+  if (!Number.isFinite(probe)) state.disagree = -1;
   const issue =
     phase === "Ride down" && row.bath - lagReference > 1 / 1.8
       ? "Bath is lagging the ramp. Check the fan and add ice gradually."
