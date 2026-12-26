@@ -4,13 +4,25 @@ const canvas = document.querySelector("canvas")!,
 const range = document.querySelector("select")!;
 type Point = [number, ...(number | undefined)[]];
 const points: Point[] = [];
+let forecast: Point[] = [];
+export function trajectory(path: number[]) {
+  const now = Date.now();
+  forecast = path.map((v, i) => [
+    now + 30000 * i,
+    undefined,
+    undefined,
+    undefined,
+    v,
+  ]);
+}
 export function plot(f: boolean, ...data: (number | undefined)[]) {
   const now = Date.now(),
     minutes = +range.value,
     span = minutes * 60000;
   if (data.length) points.push([now, ...data]);
   while (points.length && points[0][0] < now - 3600000) points.shift();
-  const rows = points.filter((p) => now - p[0] <= span);
+  const rows = points.filter((p) => now - p[0] <= span).concat(forecast);
+  const future = Math.max(0, (forecast.at(-1)?.[0] ?? now) - now);
   const unit = (v: number) => (f ? fahrenheit(v) : v);
   const values = rows.flatMap((p) =>
     p
@@ -45,15 +57,19 @@ export function plot(f: boolean, ...data: (number | undefined)[]) {
     ctx.lineTo(w, y);
     ctx.stroke();
     ctx.fillText(
-      i === 4 ? "Now" : "−" + (minutes * (4 - i)) / 4 + "m",
+      future
+        ? Math.round((((span + future) * i) / 4 - span) / 60000) + "m"
+        : i === 4
+          ? "Now"
+          : "−" + (minutes * (4 - i)) / 4 + "m",
       24 + (i * (w - 50)) / 4,
       h - 2,
     );
   }
-  ["#dc4524", "#267eac", "#85867f"].forEach((color, j) => {
+  ["#dc4524", "#267eac", "#85867f", "#40865b"].forEach((color, j) => {
     ctx.strokeStyle = ctx.fillStyle = color;
     ctx.lineWidth = 2;
-    ctx.setLineDash(j === 2 ? [6, 4] : []);
+    ctx.setLineDash(j >= 2 ? [6, 4] : []);
     ctx.beginPath();
     let last = 0;
     for (const p of rows) {
@@ -62,9 +78,9 @@ export function plot(f: boolean, ...data: (number | undefined)[]) {
         last = 0;
         continue;
       }
-      const x = w - 4 - ((now - p[0]) / span) * (w - 42),
+      const x = w - 4 - ((now + future - p[0]) / (span + future)) * (w - 42),
         y = 10 + (1 - (unit(v) - min) / (4 * step)) * (h - 38);
-      if (p[0] - last > 7500) ctx.moveTo(x, y);
+      if (p[0] - last > (j === 3 ? 45000 : 7500)) ctx.moveTo(x, y);
       else ctx.lineTo(x, y);
       if (p === rows.at(-1)) ctx.fillRect(x - 2, y - 2, 4, 4);
       last = p[0];

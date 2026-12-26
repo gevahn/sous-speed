@@ -1,13 +1,4 @@
-const checklist = [
-  "Nano water temperature and native unit match its display.",
-  "Probe readings checked in ice and warm water. Immersion limits confirmed for this generation.",
-  "Both devices stayed connected for 60 minutes.",
-  "Nano accepted higher and lower setpoints mid-run without stopping.",
-  "Probe transmitted from a sealed bag at depth. Longest gap recorded.",
-  "Page closure behavior recorded while standing at the Nano controls.",
-  "Timer expiry behavior recorded.",
-  "ASYNC behavior recorded and raw frames saved from diagnostics.",
-];
+import { coolingAt, type Bath } from "./control/cooling";
 export function panes(mock: boolean) {
   const key = "sous-speed:v2:" + (mock ? "demo" : "live");
   function get<T>(name: string, fallback: T): T {
@@ -30,24 +21,37 @@ export function panes(mock: boolean) {
 <article class="pane" id="cook" hidden>
 <div class="row">Feedback control <small id="phase">Idle</small></div>
 <p>Set the final target in Cooker controls. Shadow suggests changes for you to apply on the Nano. Automatic sends them directly.</p>
-<div class="fields"><label>Mode<select id="method"><option>Shadow</option><option>Automatic</option></select></label>
-<label>Max boost (°F)<input id="boost" type="number" min="0" max="25" value="15"></label>
+<div class="fields"><label>Mode<select id="method"><option>Shadow</option><option>Planner shadow</option><option>Automatic</option><option>Constant reference</option></select></label>
+<label>Evenness ↔ Speed<input id="boost" type="range" min="8" max="18" step="1" value="10"></label>
 <label>Pot<select id="pot"></select></label>
-<label>Water (L)<input id="litres" type="number" min="5" max="12" value="8"></label></div>
-<p id="limits"></p><div class="meta">Suggested setpoint <b id="suggest">—</b></div><div class="meta">Estimated time to target <b id="eta">—</b></div>
+<label>Water (L)<input id="litres" type="number" min="6" max="12" value="10"></label><label>Thickness (in, optional)<input type="number" min="0.6" max="2.9" step="0.1" id="thickness" placeholder="Auto"></label></div>
+<details class="placement"><summary>Probe placement · 25–35° from flat</summary>
+<svg viewBox="0 0 320 135" role="img" aria-label="Probe at 30 degrees into the thickest section with tip beyond center"><rect x="10" y="53" width="300" height="76" rx="32" fill="#ebafa0"/><path d="M15 91H305" stroke="#9b4935" stroke-dasharray="5 4"/><path d="M106 109L264 18" stroke="#363e44" stroke-width="7"/><path d="M224 41L282 8" stroke="#ecac21" stroke-linecap="round" stroke-width="13"/><path d="M112 105L225 40" stroke="white" stroke-width="4" stroke-dasharray="3 13"/><text x="126" y="41" font-size="15">30°</text></svg>
+<p>Use the thickest part. Insert just past the middle. Choose a cap you can accept at the thinnest part. Tie uneven roasts and keep pieces apart. If you can’t reach the coldest point use a constant bath.</p></details>
+<p id="profile"></p><p id="remind" role="status"></p>
+<p id="speed"></p><p id="limits"></p><div class="meta">Suggested setpoint <b id="suggest">—</b></div><div class="meta">Estimated time to target <b id="eta">—</b></div>
 <p id="guide" role="status"></p>
-<button id="begin">Start shadow</button><button id="insert" hidden>Food added · Begin tracking</button><button hidden id="dial"></button><button id="finish" hidden>End session</button>
+<button id="begin">Start shadow</button><button id="insert" hidden>Food added · Begin tracking</button><button hidden id="dial"></button><button id="finish" hidden>End session</button><button id="loss" hidden>Simulate cooker disconnect</button>
 <p>Reaching a core temperature alone does not establish pasteurization. Time at temperature matters, especially for poultry, ground meat and targets below 130°F. <a href="https://ask.fsis.usda.gov/article/What-is-a-safe-internal-temperature-for-cooking-meat-and-poultry" target="_blank" rel="noopener">USDA guidance</a></p>
 </article>
 <article class="pane" id="cal" hidden>
 <div class="row">Hardware testing <small id="count"></small></div>
-<p>Use plain water only. Keep the phone awake and stay by the cooker. Use the controls and Bluetooth diagnostics below. Tick each check after observing it.</p>
-<p id="metrics"></p>
-<div id="checks">${checklist.map((s, i) => '<label><input type="checkbox" id="test' + i + '">' + s + "</label>").join("")}</div>
-<label>Test notes<textarea rows="3" id="notes" placeholder="Firmware, probe gap, timer and page closure behavior, ASYNC observations…"></textarea></label>
+
+<progress id="progress" max="9" value="0" aria-label="Completed hardware checks"></progress>
+<div id="wizard">
+<h3 id="stageTitle"></h3><p id="stageText"></p>
+<div class="telemetry"><b id="liveTest"></b><div id="metrics"></div></div>
+<div id="pair"><button id="pairNano">Connect cooker</button><button id="pairProbe">Connect probe</button></div>
+<label id="closure" hidden>After closing the page<select id="outcome"><option value="">Select an observation</option><option>Kept running at the same setpoint</option><option>Stopped on its own</option><option>Changed setpoint or showed an alert</option></select></label>
+<p role="status" id="testStatus"></p>
+<button id="nextTest"></button><button id="cancelTest" hidden>Cancel test</button>
+</div>
+<details class="evidence"><summary>Steps and recorded results</summary><div id="historySteps"></div><button id="restartGuide">Restart hardware tests</button></details>
+<label>Additional notes (optional)<textarea rows="2" id="notes" placeholder="Firmware, physical observations or unexpected behavior"></textarea></label>
 <button id="report">Download test report</button>
-<h3>Pot cooldown</h3><p>Keep the same lid, water level and pot for future runs. Start with plain water and an idle Nano. Heat to 145°F, then lower to 130°F. Leave the water undisturbed until the fit completes.</p>
-<label>Pot name<input id="name" maxlength="40" placeholder="8 L stockpot"></label><button id="heat">Heat to 145°F</button><button id="cool" hidden>Lower to 130°F and measure</button><button id="abort" hidden>Cancel calibration and stop</button>
+<h3>Pot cooldown</h3><p>Keep the same lid, water level and pot for future runs. Start with plain water and an idle Nano. Heat to 145°F, then set 120°F and measure down to 125°F. Keep fan and cord away from water. Use a GFCI outlet. Leave the water undisturbed until the fit completes.</p>
+<div class="fields"><label>Setup name<input id="name" maxlength="40" placeholder="Open tub"></label><label>Container<input id="container" maxlength="50" value="12 qt tub"></label><label>Water (L)<input type="number" min="6" max="12" id="volume" value="10"></label></div>
+<div class="options"><label><input id="lid" type="checkbox"> Lid</label><label><input id="sleeve" type="checkbox"> Sleeve</label><label><input id="fan" type="checkbox"> Fan</label></div><button id="heat">Heat to 145°F</button><button id="cool" hidden>Lower to 120°F and measure</button><button id="abort" hidden>Cancel calibration and stop</button>
 <p id="fit"></p><div id="pots"></div>
 <p id="reviewHint"></p><label class="review"><input type="checkbox" id="review">I compared a completed shadow run with the simulation and confirmed the response on this setup.</label>
 </article>
@@ -70,29 +74,15 @@ export function panes(mock: boolean) {
   for (const b of document.querySelectorAll<HTMLButtonElement>("[data-page]"))
     b.onclick = () => tab(b.dataset.page!);
   tab("manual");
-  const tests = checklist.map((_, i) => field("test" + i));
-  const complete = () =>
-    tests.every((t) => t.checked) && !!field("notes").value.trim();
+
   function update() {
-    field("count").textContent =
-      tests.filter((t) => t.checked).length + " / " + tests.length;
-    save(
-      "checks",
-      tests.map((t) => t.checked),
-    );
     save("notes", field("notes").value);
-    if (!complete()) field("review").checked = false;
     save("review", field("review").checked);
   }
-  tests.forEach((t, i) => {
-    t.checked = get<boolean[]>("checks", [])[i] ?? false;
-    t.onchange = update;
-  });
   field("notes").value = get("notes", "");
   field("notes").oninput = update;
-  field("review").checked = get("review", false);
+  field("review").checked = get("review", false) && !!get("guide", null);
   field("review").onchange = update;
-  update();
   function download(name: string, content: string) {
     const a = document.createElement("a");
     a.href = URL.createObjectURL(new Blob([content], { type: "text/plain" }));
@@ -100,38 +90,48 @@ export function panes(mock: boolean) {
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   }
-  field("report").onclick = () =>
-    download(
-      "hardware.txt",
-      [
-        mock ? "SIMULATION" : "HARDWARE",
-        new Date().toISOString(),
-        ...tests.map((t, i) => (t.checked ? "[x] " : "[ ] ") + checklist[i]),
-        field("metrics").textContent,
-        field("notes").value,
-        field("pots").textContent,
-      ].join("\n"),
-    );
-  const pots = get<Record<string, number>>("pots", {});
+  const pots = get<Record<string, Bath>>("baths2", {});
   function refresh() {
     field("pot").replaceChildren(new Option("Uncalibrated", ""));
     field("pots").replaceChildren();
     for (const [name, rate] of Object.entries(pots)) {
       field("pot").append(new Option(name, name));
       const p = document.createElement("p");
-      p.textContent = name + " · " + rate.toFixed(2) + " °F/min";
+      p.textContent =
+        name +
+        " · " +
+        rate.container +
+        " · " +
+        rate.litres +
+        " L · " +
+        [
+          rate.lid ? "lid" : "open",
+          rate.sleeve ? "sleeve" : "bare",
+          rate.fan ? "fan" : "no fan",
+        ].join(", ") +
+        " · " +
+        coolingAt(rate, 130).toFixed(2) +
+        " °F/min at 130°F";
       field("pots").append(p);
     }
-    field("pot").value = get("selected", "");
+    field("pot").value = get("selected2", "");
+    syncVolume();
   }
-  field("pot").onchange = () => save("selected", field("pot").value);
+  function syncVolume() {
+    const b = pots[field("pot").value];
+    if (b) field("litres").value = String(b.litres);
+  }
+  field("pot").onchange = () => {
+    save("selected2", field("pot").value);
+    syncVolume();
+  };
   refresh();
-  function record(name: string, rate: number) {
+  function record(name: string, rate: Bath) {
     if (!name || name in Object.prototype) throw Error("Choose another name");
     save("shadow", "");
     pots[name] = rate;
-    save("selected", name);
-    save("pots", pots);
+    save("selected2", name);
+    save("baths2", pots);
     refresh();
     field("review").checked = false;
     update();
@@ -171,7 +171,7 @@ export function panes(mock: boolean) {
       title,
       id: new Date().toISOString(),
       lines: [
-        "time,T1,T2,T3,T4,T5,T6,T7,T8,coreSensor,bath,sent,readback,state,alerts,suggested",
+        "time,T1,T2,T3,T4,T5,T6,T7,T8,coreSensor,bath,sent,readback,state,alerts,suggested,probeEstimate,center,tauSeconds,fitRMSE,uncertainty,quarterInch,probeSeconds",
       ],
     };
     history.unshift(active);
@@ -188,5 +188,5 @@ export function panes(mock: boolean) {
     active = undefined;
     list();
   }
-  return { get, save, field, tab, complete, pots, record, start, row, end };
+  return { get, save, field, tab, download, pots, record, start, row, end };
 }

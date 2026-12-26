@@ -15,11 +15,11 @@ async function start(page: Page) {
 test("calibration and local history", async ({ page }) => {
   await open(page);
   await page.click("[data-page=cal]");
-  await page.check("#test0");
+  await page.click("#nextTest");
   await page.fill("#notes", "test notes");
   await page.reload();
   await page.click("[data-page=cal]");
-  await expect(page.locator("#test0")).toBeChecked();
+  await expect(page.locator("#count")).toHaveText("1 / 9");
   await expect(page.locator("#notes")).toHaveValue("test notes");
   await page.fill("#name", "Pot A");
   await page.click("#heat");
@@ -95,7 +95,34 @@ test("shadow waits for a manual change", async ({ page }) => {
   await page.click("#insert");
   await page.clock.runFor(180000);
   await expect(page.locator("#phase")).toHaveText("Hold");
-  await expect(page.locator("#read")).toHaveText("132.4°F");
+  await expect(page.locator("#read")).toHaveText("135.5°F");
   await page.click("#finish");
   await expect(page.locator("#state")).toHaveText("Running");
+});
+test("S3 cooker loss alarms and reconnects at target without resuming boost", async ({
+  page,
+}) => {
+  await open(page);
+  await start(page);
+  await page.click("#loss");
+  await expect(page.locator("#alarm")).toContainText("disconnected");
+  await page.clock.runFor(6000);
+  await expect(page.locator("#read")).toHaveText("131.0°F");
+  await expect(page.locator("#phase")).toHaveText("Paused");
+});
+test("constant reference logs depth data without sending heat commands", async ({
+  page,
+}) => {
+  await open(page);
+  await page.click("[data-page=cook]");
+  await page.selectOption("#method", "Constant reference");
+  await page.fill("#target", "100");
+  await page.click("#begin");
+  await page.click("#insert");
+  await page.clock.runFor(40000);
+  await expect(page.locator("#profile")).toContainText("fit error");
+  await expect(page.locator("#state")).toHaveText("Idle");
+  await page.click("#finish");
+  await page.click("[data-page=logs]");
+  await expect(page.locator("#history")).toContainText("Constant reference");
 });

@@ -1,47 +1,46 @@
-import { run } from "./src/sim/slab";
+import { simulate } from "./src/sim/revision2";
 import { writeFileSync } from "node:fs";
+let variant = 0;
 const rows = [
-  "inches,startC,litres,coolingFmin,boostF,offCentre,gapSeconds,minutes,baselineMinutes,peakC,baselinePeakC,bandC,baselineBandC",
+  "inch,start,litres,loss,boost,load,variant,method,minutes,peak,band,poorFitFallback",
 ];
-let worst = 0,
-  failed = 0,
-  gain = 0;
-for (const d of [1, 1.5, 2])
+for (const inch of [1, 1.5, 2])
   for (const start of [4, 21])
-    for (const l of [5, 8, 12])
-      for (const rate of [0.3, 0.6, 1, 1.5]) {
-        const base = run(d, start, l, rate, 0);
-        for (const boost of [10, 15, 25])
-          for (const [offset, gap] of [
-            [0, 0],
-            [1, 5],
-            [0, 30],
-            [1, 120],
-          ]) {
-            const r = run(d, start, l, rate, boost, !!offset, gap);
-            worst = Math.max(worst, (r.peak - 55) * 1.8);
-            if (!r.arrival || r.peak > 55 + 1 / 1.8) failed++;
-            gain += base.arrival - r.arrival;
-            rows.push(
-              [
-                d,
-                start,
-                l,
-                rate,
-                boost,
-                offset,
-                gap,
-                r.arrival,
-                base.arrival,
-                r.peak,
-                base.peak,
-                r.band,
-                base.band,
-              ]
-                .map((n) => +n.toFixed(3))
-                .join(","),
-            );
+    for (const litres of [6, 10, 12])
+      for (const loss of [200, 375, 450])
+        for (const boost of [8, 10, 18])
+          for (const load of [1, 2]) {
+            const cfg = {
+              inch,
+              start,
+              litres,
+              loss,
+              boost,
+              load,
+              variant: variant++ % 60,
+            };
+            for (const method of ["constant", "baseline", "planner"] as const) {
+              const r = simulate(cfg, method);
+              rows.push(
+                [
+                  ...Object.values(cfg),
+                  method,
+                  +r.minutes.toFixed(3),
+                  +r.peak.toFixed(4),
+                  +r.band.toFixed(4),
+                  r.poor,
+                ].join(","),
+              );
+            }
           }
-      }
-console.log({ worst, failed, meanMinutesSaved: gain / (rows.length - 1) });
 writeFileSync("sweep.csv", rows.join("\n") + "\n");
+for (const m of ["constant", "baseline", "planner"]) {
+  const data = rows.map((r) => r.split(",")).filter((r) => r[7] === m);
+  console.log(
+    m,
+    data.length,
+    data.filter((r) => Number(r[9]) > 55 + 1 / 1.8).length,
+    data.filter((r) => r[11] === "true").length,
+    data.reduce((s, r) => s + Number(r[8]), 0) / data.length,
+  );
+}

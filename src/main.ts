@@ -4,17 +4,25 @@ import { Override, Supervisor } from "./control/Supervisor";
 import { probe } from "./protocol/probe";
 import { Cmd, celsius, fahrenheit, value } from "./protocol/nano";
 import { simulator } from "./sim/devices";
-import { plot } from "./chart";
+import { curve, coolingAt } from "./control/cooling";
+import {
+  cap,
+  evenLimit,
+  eta,
+  waterReminder,
+  type Phase,
+} from "./control/Planner";
+import { session, update, type Feedback } from "./control/feedback";
+import { plot, trajectory } from "./chart";
 
+import { hardware, type BenchKind } from "./hardware";
+import { testCooker } from "./bench";
 import { panes } from "./panes";
 import {
   guard,
-  initial,
-  next,
   slope,
   valid,
   type Setup,
-  type Stage,
   type Point,
 } from "./control/Controller";
 const el = (id: string) => document.getElementById(id)!;
@@ -35,6 +43,7 @@ function log(channel: string, b = new Uint8Array() as Uint8Array) {
       " " +
       Array.from(b, (n) => n.toString(16).padStart(2, "0")).join(" "),
   );
+  guide.frame(channel, lines.at(-1)!);
   if (lines.length > 30000) lines.shift();
   if (pre.parentElement!.hasAttribute("open"))
     pre.textContent = lines.slice(-60).reverse().join("\n");
@@ -125,7 +134,7 @@ function render() {
   );
 }
 async function lock() {
-  if (!wake && !document.hidden && (since || job))
+  if (!wake && !document.hidden && (since || job || guide.keepAwake()))
     try {
       wake = await navigator.wakeLock.request("screen");
       wake.onrelease = () => {
@@ -176,6 +185,7 @@ function sample(b: Uint8Array) {
 async function stop() {
   const c = control;
   if (!c || stopping) return;
+  bench?.abort();
   const pending = job?.auto ? job.cfg : recover;
   endSession("Stopped");
   if (pending) persist(pending);
@@ -229,6 +239,7 @@ async function poll() {
     actual = t;
     water = r.water;
     bathAt = Date.now();
+    motor = r.motor;
     if (r.motor !== undefined) {
       if (!r.motor && since && job?.auto) pauseFlow("Motor stopped", false);
       running(r.motor > 0);
@@ -261,6 +272,11 @@ async function connect(
     disconnected = false;
   function lost() {
     if (disconnected) return;
+    guide.interrupt("Disconnected.");
+    if (!isProbe) {
+      bench?.abort();
+      motor = undefined;
+    }
     disconnected = true;
     if (isProbe) {
       connected = false;
@@ -284,6 +300,7 @@ async function connect(
   }
   try {
     if (!mock) d ??= await choose(isProbe, input("all").checked);
+    if (isProbe && d) probeId = d.id;
     if (!isProbe && d) {
       if (recover && ui.get("device", "") !== d.id)
         throw Error("Reconnect the original Nano. No writes sent.");
@@ -325,6 +342,7 @@ async function connect(
       await poll();
     }
     if (disconnected) return;
+    if (mock && !isProbe) field("loss").onclick = lost;
     show(id, "Disconnect");
     plot(f, water, core, actual);
     input(id).disabled = false;
@@ -333,6 +351,7 @@ async function connect(
         warn("Stop the cooker before disconnecting.");
         return;
       }
+      guide.interrupt("Disconnected.");
       disconnected = true;
       if (d) {
         d.removeEventListener("gattserverdisconnected", lost);
@@ -459,6 +478,8 @@ el("save").onclick = () => {
 pre.parentElement!.addEventListener("toggle", () => log("Diagnostics"));
 document.onvisibilitychange = () => {
   if (document.hidden) {
+    guide.interrupt("Page hidden.");
+    if (bench) void stop();
     control?.cancel();
     if (job?.auto) pauseFlow("Page hidden", true);
   } else void lock();
@@ -478,14 +499,17 @@ show(
 type Job = {
   cfg: Setup;
   auto: boolean;
-  stage: Stage;
+  stage: Phase;
+  feedback: Feedback;
+  reference: boolean;
+  strategy: "baseline" | "planner";
+  notice: string;
   set: number;
   start: number;
   lastWrite: number;
   lastStep: number;
-  points: Point[];
+
   cal: string;
-  rate: number;
 };
 let job: Job | undefined;
 let recover = ui.get<Setup | null>("pending", null);
@@ -498,7 +522,6 @@ let sent: number | undefined,
   alerts = "",
   coolPoints: Point[] = [],
   lastLogged = 0,
-  linkedAt = 0,
   shadowAt = 0;
 let pauseReason = ui.get("paused", "");
 function persist(cfg: Setup | null) {
@@ -526,14 +549,25 @@ function logRow(state: string) {
     state,
     alerts,
     job?.set,
+    t?.estimatedCore,
+    job?.feedback.fit?.center,
+    job?.feedback.fit?.tau,
+    job?.feedback.fit?.rmse,
+    job?.feedback.fit?.uncertainty,
+    job?.feedback.fit?.depth(6.35),
+    t?.secondsRemaining,
   ]);
   sent = undefined;
   alerts = "";
 }
 function endSession(reason: string) {
+  trajectory([]);
   if (job) {
     if (
       !job.auto &&
+      !job.notice &&
+      !job.reference &&
+      job.strategy === "baseline" &&
       !job.cal &&
       shadowAt &&
       Date.now() - shadowAt >= 120000 &&
@@ -569,6 +603,7 @@ function pauseFlow(reason: string, lower: boolean) {
   const j = job;
   if (!j) return;
   control?.cancel();
+  trajectory([]);
   alerts = reason.replaceAll(",", " ");
   logRow("Paused");
   ui.end();
@@ -611,14 +646,17 @@ function config(): Setup {
   const name = field("pot").value;
   return {
     target,
-    boost: field("boost").valueAsNumber,
-    cooling: Object.hasOwn(ui.pots, name) ? ui.pots[name] : 0.3,
+    boost:
+      field("method").value === "Constant reference"
+        ? 0
+        : field("boost").valueAsNumber,
+    cooling: coolingAt(ui.pots[name], fahrenheit(target)),
   };
 }
 function eligible() {
   return (
     mock ||
-    (ui.complete() &&
+    (guide.complete() &&
       !!field("pot").value &&
       ui.get("shadow", "") === field("pot").value &&
       field("review").checked)
@@ -638,12 +676,13 @@ function renderFlow() {
     cfg.target <= celsius(180) &&
     cfg.boost >= 0 &&
     cfg.boost <= 25 &&
-    field("litres").valueAsNumber >= 5 &&
+    field("litres").valueAsNumber >= 6 &&
+    (!field("thickness").value || field("thickness").validity.valid) &&
     field("litres").valueAsNumber <= 12;
   const reason = !configured
-    ? "Check target, boost (0–25°F) and volume (5–12 L)."
+    ? "Check target, optional thickness and water volume (6–12 L)."
     : auto && !eligible()
-      ? "Complete hardware checks and notes, calibrate this pot, then review a shadow run through Hold (minimum two minutes)."
+      ? "Finish hardware tests, calibrate this setup and review a shadow session through Hold."
       : !good
         ? "Connect the Nano and wait for a verified reading."
         : !fresh
@@ -655,14 +694,69 @@ function renderFlow() {
     "limits",
     (pot ? cfg.cooling.toFixed(2) + " °F/min" : "Slow cooling assumed") +
       " · Initial setpoint " +
-      temp(initial(cfg)) +
+      temp(cap(cfg)) +
       unit() +
       ". " +
       (!j ? reason : ""),
   );
+  const fit = j?.feedback.fit;
+  show(
+    "speed",
+    cfg.boost
+      ? "Requested +" +
+          cfg.boost +
+          "°F · limit at ¼ inch +" +
+          ((evenLimit(cfg) - cfg.target) * 1.8).toFixed(1) +
+          "°F. Slow cooling may reduce the initial setpoint."
+      : "Constant bath · logging only. Set the Nano manually.",
+  );
+  show(
+    "profile",
+    fit
+      ? (fit.good ? "Estimated center " : "Cold sensor fallback ") +
+          temp(fit.center) +
+          unit() +
+          " · " +
+          (fit.good
+            ? "¼ inch " +
+              temp(fit.depth(6.35)) +
+              unit() +
+              " · τ " +
+              Math.round(fit.tau / 60) +
+              " min"
+            : "Check probe placement") +
+          " · fit error " +
+          fit.rmse.toFixed(2) +
+          "°C · uncertainty ±" +
+          fit.uncertainty.toFixed(2) +
+          "°C" +
+          (latest && latest.prediction >= 2
+            ? " · probe estimate " + temp(latest.estimatedCore) + unit()
+            : "")
+      : "",
+  );
+  show(
+    "remind",
+    j
+      ? (
+          j.notice +
+          " " +
+          (waterReminder((Date.now() - j.start) / 1000, !!ui.pots[pot]?.fan)
+            ? "Check the water level. Use the lid when holding."
+            : "")
+        ).trim()
+      : "",
+  );
   show("phase", j?.stage ?? (pauseReason ? "Paused" : "Idle"));
   show("suggest", j ? temp(j.set) + unit() : "—");
-  show("begin", auto ? "Start automatic" : "Start shadow");
+  show(
+    "begin",
+    auto
+      ? "Start automatic"
+      : field("method").value === "Constant reference"
+        ? "Log constant bath"
+        : "Start shadow",
+  );
   field("begin").disabled = !!reason;
   field("begin").hidden = !!j;
   field("dial").hidden = !mock || !j || !!j.cal;
@@ -681,6 +775,12 @@ function renderFlow() {
     "method",
     "pot",
     "litres",
+    "thickness",
+    "volume",
+    "fan",
+    "container",
+    "lid",
+    "sleeve",
     "boost",
     "name",
     "minus",
@@ -688,6 +788,7 @@ function renderFlow() {
     "target",
   ])
     field(id).disabled = !!j || blocked;
+  if (pot) field("litres").disabled = true;
   if (j || blocked)
     for (const id of ["apply", "start", "timer"]) field(id).disabled = true;
   show(
@@ -702,35 +803,28 @@ function renderFlow() {
     !!j ||
     !!since ||
     !field("name").value.trim() ||
-    (!mock && !ui.complete());
+    !field("container").value.trim() ||
+    !field("volume").value ||
+    !field("volume").validity.valid ||
+    (!mock && !guide.complete());
   field("abort").hidden = !j?.cal;
   field("cool").hidden = !j?.cal || j.stage !== "Preheat";
   field("cool").disabled =
     !good || water === undefined || water < celsius(144.5);
   field("review").disabled =
-    !ui.complete() || !pot || ui.get("shadow", "") !== pot;
+    !guide.complete() || !pot || ui.get("shadow", "") !== pot;
   if (!j?.cal)
     show(
       "fit",
-      !mock && !ui.complete()
-        ? "Complete the checks and enter test notes to enable heating."
+      !mock && !guide.complete()
+        ? "Finish the guided hardware tests to enable heating."
         : !field("name").value.trim()
           ? "Enter a name and connect an idle Nano."
           : field("fit").textContent?.startsWith("Saved")
             ? field("fit").textContent!
             : "Ready when the cooker is connected and idle.",
     );
-  if (!linkedAt && connected && ready) linkedAt = Date.now();
-  if (!connected || !ready) linkedAt = 0;
-  show(
-    "metrics",
-    "Together " +
-      (linkedAt ? Math.floor((Date.now() - linkedAt) / 60000) : 0) +
-      " min · Longest gap " +
-      Math.max(longest, last ? (Date.now() - last) / 1000 : 0).toFixed(1) +
-      " s · ASYNC packets " +
-      asyncCount,
-  );
+  guide.refresh();
   field("resume").hidden = !pauseReason && !recover;
   show(
     "resume",
@@ -753,10 +847,10 @@ function renderFlow() {
     let guide =
       j.stage === "Preheat"
         ? field("insert").disabled
-          ? "Preheating. Wait for bath and probe."
+          ? "Preheating. Start with warm water and wait for the bath and probe."
           : "Bath ready. Add food and confirm below."
         : j.stage === "Hold"
-          ? "Holding final setpoint. Monitor the core."
+          ? "Holding final setpoint. Turn off the fan and put the lid on."
           : "Tracking core temperature.";
     show(
       "dial",
@@ -770,7 +864,7 @@ function renderFlow() {
           (1000 * field("litres").valueAsNumber * (water - j.set)) /
             (80 + j.set),
         ) +
-        " g total. Watch the water level.";
+        " g total. Allow about the same number of mL of headroom.";
     show("guide", guide);
   }
 }
@@ -813,9 +907,13 @@ function begin(cal = "", resume = false) {
     return;
   }
   const cfg = cal
-    ? { target: celsius(130), boost: 15, cooling: 0.3 }
+    ? { target: celsius(120), boost: 25, cooling: 0.3 }
     : config();
-  const set = resume ? cfg.target : cal ? celsius(145) : initial(cfg);
+  const set = resume
+    ? cfg.target
+    : cal
+      ? cfg.target + cfg.boost / 1.8
+      : cap(cfg);
   if (
     !mock &&
     auto &&
@@ -851,8 +949,11 @@ function begin(cal = "", resume = false) {
     lastStep: 0,
     stage: resume ? "Hold" : "Preheat",
     cal,
-    points: [],
-    rate: 0,
+    feedback: session(),
+    reference: !cal && field("method").value === "Constant reference",
+    strategy:
+      field("method").value === "Planner shadow" ? "planner" : "baseline",
+    notice: "",
   };
   job = j;
   coolPoints = [];
@@ -866,7 +967,10 @@ function begin(cal = "", resume = false) {
   ui.start(
     cal
       ? "Calibration · " + cal
-      : (auto ? "Automatic" : "Shadow") + " · " + temp(cfg.target) + unit(),
+      : (auto ? "Automatic" : field("method").value) +
+          " · " +
+          temp(cfg.target) +
+          unit(),
   );
   if (cal)
     show(
@@ -917,9 +1021,22 @@ function tick() {
           rate.toFixed(2) +
           " °F/min",
       );
-      if (water <= celsius(131)) {
+      if (water <= celsius(125)) {
         if (coolPoints.length >= 8 && rate > 0 && Number.isFinite(rate)) {
-          ui.record(j.cal, rate);
+          const curveFit = curve(coolPoints);
+          if (!(curveFit.rate > 0)) {
+            warn("Cooling fit failed. Repeat calibration.");
+            void stop();
+            return;
+          }
+          ui.record(j.cal, {
+            ...curveFit,
+            container: field("container").value,
+            litres: field("volume").valueAsNumber,
+            lid: field("lid").checked,
+            sleeve: field("sleeve").checked,
+            fan: field("fan").checked,
+          });
           show("fit", "Saved " + rate.toFixed(2) + " °F/min for " + j.cal);
         } else warn("Insufficient cooldown measurements. Repeat the test.");
         void stop();
@@ -937,28 +1054,78 @@ function tick() {
   )
     return;
   j.lastStep = now;
-  j.points.push([now / 1000, accepted]);
-  j.points = j.points.filter((p) => p[0] >= now / 1000 - 120);
-  j.rate = slope(j.points);
+
+  if (
+    !latest ||
+    !valid(latest.t[latest.core], accepted, latest.mode, latest.prediction) ||
+    water === undefined
+  )
+    return;
+  const row = {
+    time: Math.floor((now - shadowAt) / 1000),
+    bath: water,
+    t: latest.t,
+  };
+  const prediction =
+    latest.prediction >= 2 && latest.prediction <= 4
+      ? latest.estimatedCore
+      : undefined;
+  const decision = update(
+    j.feedback,
+    j.cfg,
+    row,
+    j.stage,
+    j.set,
+    accepted,
+    prediction,
+    j.strategy,
+    field("thickness").valueAsNumber * 25.4 || undefined,
+  );
+  const fit = j.feedback.fit!,
+    projection = j.feedback.forecast;
+  const constant = j.stage === "Hold" && Math.abs(water - j.cfg.target) < 0.2;
+  const seconds = constant
+    ? eta(fit.tau, water, fit.center, j.cfg.target - 1 / 1.8)
+    : projection?.arrival;
   show(
     "eta",
-    j.points.length >= 4 && j.rate > 0.0001 && accepted < j.cfg.target
-      ? "~" + Math.ceil((j.cfg.target - accepted) / j.rate / 60) + " min"
+    fit.good && row.time >= 120 && seconds && seconds > 0
+      ? "~" + Math.ceil(seconds / 60) + " min to target −1°F"
       : "—",
   );
-  const step = next(j.cfg, j.stage, j.set, accepted, j.rate);
-  const change =
-    j.set - step.set >= 0.5 / 1.8 ||
-    (step.stage === "Hold" && j.set !== j.cfg.target);
-  if (change && j.auto && now - j.lastWrite < 10000) return;
-  j.stage = step.stage;
+  if (decision.issue) {
+    j.notice =
+      decision.issue +
+      " Boost ended. " +
+      (j.auto ? "Check the Nano." : "Set the Nano to target now.");
+    alerts = decision.issue;
+    logRow("Fit warning");
+    if (j.auto) navigator.vibrate?.([300, 200, 300]);
+  }
+  const change = decision.set !== j.set;
+  if (change && j.auto && !decision.issue && now - j.lastWrite < 10000) return;
+  j.stage = decision.phase;
+  trajectory(
+    j.stage === "Hold"
+      ? Array(61).fill(j.cfg.target)
+      : j.strategy === "planner" && projection
+        ? projection.path
+        : Array.from({ length: 61 }, (_, i) =>
+            Math.max(
+              j.cfg.target,
+              decision.set -
+                (j.stage === "Ride down" ? i * 30 * j.feedback.rate : 0),
+            ),
+          ),
+  );
   if (change) {
-    j.set = step.set;
+    j.set = decision.set;
     if (j.auto) void write(j);
   }
   renderFlow();
 }
 function setupFlow() {
+  field("loss").hidden = !mock;
   field("resume").insertAdjacentHTML(
     "afterend",
     '<button id="resumeButton" hidden>Resume at target</button>',
@@ -999,7 +1166,7 @@ function setupFlow() {
     job?.auto ? void stop() : endSession("Shadow ended");
   field("insert").onclick = () => {
     if (job) {
-      job.stage = "Boost";
+      job.stage = job.reference ? "Hold" : "Boost";
       shadowAt = Date.now();
       tick();
     }
@@ -1008,6 +1175,80 @@ function setupFlow() {
   document.addEventListener("change", renderFlow);
 }
 
+let bench: AbortController | undefined,
+  motor: number | undefined,
+  probeId = "";
+async function runBench(kind: BenchKind) {
+  const c = control;
+  if (
+    !c ||
+    busy ||
+    stopping ||
+    reading ||
+    !ready ||
+    since ||
+    job ||
+    recover ||
+    restoring ||
+    c.fault
+  )
+    throw Error("Wait for idle and retry.");
+  const task = new AbortController();
+  bench = task;
+  busy = true;
+  render();
+  try {
+    if (!mock && window.AudioContext) {
+      audio ??= new AudioContext();
+      void audio.resume();
+    }
+    return await testCooker(
+      c,
+      kind,
+      task.signal,
+      guide.status,
+      (value, rpm, bath) => {
+        actual = value;
+        motor = rpm;
+        water = bath;
+        bathAt = Date.now();
+        running(rpm > 0);
+      },
+    );
+  } catch (e) {
+    if (!task.signal.aborted) warn("Hardware test stopped. " + String(e));
+    throw e;
+  } finally {
+    busy = false;
+    bench = undefined;
+    render();
+  }
+}
+const guide = hardware(
+  ui,
+  mock,
+  () => ({
+    ready: ready && !control?.fault,
+    connected,
+    water,
+    core,
+    unit: control?.nano.unit,
+    motor,
+    actual,
+    at: bathAt,
+    last,
+    blocked: !!(job || busy || stopping || recover || restoring),
+    running: !!since,
+    pair: mock
+      ? "mock"
+      : deviceId && probeId
+        ? JSON.stringify([deviceId, probeId])
+        : "",
+  }),
+  runBench,
+  () => void stop(),
+  (ice) => sim.reference(ice),
+);
 setupFlow();
 resetButton(true);
 resetButton(false);
@@ -1037,5 +1278,9 @@ setInterval(() => {
   render();
   plot(f, water, core, actual);
 }, 1000);
-setInterval(tick, 1000);
+setInterval(() => {
+  if (guide.keepAwake() && !wake) void lock();
+  else if (!guide.keepAwake() && !since && !job && wake) void wake.release();
+  tick();
+}, 1000);
 setInterval(() => void poll(), mock ? 1000 : 5000);

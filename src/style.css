@@ -506,3 +506,120 @@ textarea {
     padding: 17px;
   }
 }
+#progress {
+  display: block;
+  width: 100%;
+  height: 10px;
+  margin: 16px 0 20px;
+  accent-color: #287654;
+}
+#wizard {
+  padding: 18px;
+  border: 1px solid var(--edge);
+  background: #f9f8f2;
+  border-radius: 16px;
+}
+#wizard h3 {
+  margin: 0;
+  font-size: 21px;
+  letter-spacing: -0.5px;
+}
+.telemetry {
+  background: white;
+  padding: 14px;
+  border-radius: 12px;
+  font-size: 15px;
+  font-variant-numeric: tabular-nums;
+}
+#metrics {
+  font-size: 13px;
+  margin-top: 6px;
+  line-height: 1.4;
+}
+#pair {
+  display: flex;
+  gap: 8px;
+}
+#pair button {
+  flex: 1;
+  margin-top: 12px;
+}
+#testStatus {
+  font-weight: 600;
+  color: #595b50;
+}
+#wizard > button {
+  width: 100%;
+  padding: 15px;
+}
+#nextTest {
+  background: #252e27;
+  color: #fff;
+}
+#cancelTest {
+  color: #ae3018;
+  margin-top: 8px;
+}
+.evidence {
+  margin: 18px 0;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--edge);
+}
+#historySteps > div {
+  border-top: 1px solid var(--edge);
+  padding-top: 12px;
+  margin-top: 12px;
+}
+#historySteps p {
+  margin: 4px 0;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 610px) {
+  #wizard {
+    padding: 12px;
+  }
+  #pair button {
+    font-size: 12px;
+    padding: 12px 4px;
+  }
+}
+.placement {
+  margin: 14px 0;
+}
+.placement svg {
+  width: min(100%, 360px);
+  display: block;
+  margin: 12px auto;
+}
+.options {
+  display: flex;
+  gap: 20px;
+  flex-wrap: wrap;
+}
+.options label {
+  display: flex;
+  gap: 6px;
+}
+#boost {
+  accent-color: #dc4524;
+  padding: 0;
+  height: 42px;
+}
+#profile,
+#remind {
+  font-weight: bold;
+  color: #235844;
+}
+#remind {
+  color: #a33621;
+}
+.planned {
+  color: #40865b;
+}
+.legend {
+  flex-wrap: wrap;
+}
+#historySteps p {
+  max-height: 135px;
+  overflow: auto;
+}

@@ -13,7 +13,17 @@ export function probe(b: Uint8Array) {
     t = temperatures(b.slice(8, 21));
   const index = (b[22] >> 1) & 7,
     core = index > 5 ? 0 : index;
+  let bits = 0n;
+  for (let i = 29; i >= 23; i--) bits = bits * 256n + BigInt(b[i]);
+  const read = (pos: number, width: number) =>
+    Number((bits >> BigInt(pos)) & ((1n << BigInt(width)) - 1n));
   return {
+    predictionMode: read(4, 2),
+    predictionType: read(6, 2),
+    predictionSetpoint: read(8, 10) / 10,
+    heatStart: read(18, 10) / 10,
+    secondsRemaining: read(28, 17),
+    estimatedCore: read(45, 11) / 10 - 20,
     oldest: view.getUint32(0, true),
     newest: view.getUint32(4, true),
     t,

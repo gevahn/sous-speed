@@ -16,18 +16,25 @@ export function simulator(log: Log) {
       running = false;
     }
   }
+  let reference: boolean | undefined;
   function sample() {
     const b = new Uint8Array(30);
+    const reading = reference === undefined ? core : reference ? 0 : water;
     let n = 0n;
     for (let i = 7; i >= 0; i--)
       n =
         n * 8192n +
-        BigInt(Math.round((20 + core + (water - core) * (i / 7) ** 3) * 20));
+        BigInt(
+          Math.round((20 + reading + (water - reading) * (i / 7) ** 3) * 20),
+        );
     for (let i = 8; i <= 20; i++) {
       b[i] = Number(n & 255n);
       n >>= 8n;
     }
-    b[23] = 1;
+    b[23] = 2;
+    const estimate = BigInt(Math.round((reading + 20) * 10)) << 45n;
+    for (let i = 0; i < 7; i++)
+      b[23 + i] |= Number((estimate >> BigInt(8 * i)) & 255n);
     return b;
   }
   const ask: Request = async (cmd, arg) => {
@@ -71,6 +78,9 @@ export function simulator(log: Log) {
     return Uint8Array.from(data);
   };
   return {
+    reference: (ice?: boolean) => {
+      reference = ice;
+    },
     advance,
     sample,
     ask,

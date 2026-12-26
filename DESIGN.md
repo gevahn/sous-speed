@@ -4,7 +4,20 @@ A local web app that cooks sous vide faster by running the bath hot while the fo
 
 **Audience:** the coding agent that will build this, and the owner who will run the hardware tests.
 
-**Status:** Feedback prototype deployed for supervised testing. Hardware verification pending. Real automatic operation requires the locally recorded checks, pot calibration and shadow review. The original milestones below describe the intended validation sequence. The wire formats below come from published sources. Nothing here has been run against the owner's hardware, and the control parameters have not been simulated. See [Unverified assumptions](#12-unverified-assumptions).
+**Status:** revision 2, 25 December 2026. The prototype is available for supervised testing on GitHub Pages. The wire formats below come from published sources. No results from the owner's hardware are included yet. Section 14 preserves revision 1 results. Section 15 records revision 2 implementation and simulation findings. See [Unverified assumptions](#12-unverified-assumptions).
+
+## Changes in revision 2
+
+For an agent that already built from revision 1. Protocol sections 4 and 5 are unchanged, except for the added prediction fields.
+
+- **New cooling approach:** the rig cools constantly and the heater works against it, so the bath can be steered both ways.
+- **New controller:** an Estimator and a Planner replace the proportional taper, which is now only a baseline for comparison.
+- **Angled probe:** all eight sensors feed a model fit, so thickness is no longer a required input.
+- **Speed/evenness slider** replaces the boost setting. The default cap drops from target + 15°F to target + 10°F.
+- **Corrected cooling estimate:** about 0.5°F/min for an open tub, not 1°F/min.
+- **New rules** S11 and S12, a ramp test in M1, and updated assumptions.
+
+Revision 1 control is retained for historical comparisons only. The current automatic mode uses the revision 2 baseline selected in section 15. Physical M1 and M3 verification remains pending.
 
 ## 1. Summary
 
@@ -12,7 +25,7 @@ A local web app that cooks sous vide faster by running the bath hot while the fo
 - The page connects over Web Bluetooth to two devices at once:
   - **Cooker:** Anova Precision Cooker Nano 2.0, model AN400-US00, 750 W, Bluetooth only.
   - **Probe:** Combustion Predictive Thermometer, sealed in the bag with the food.
-- No server, account or cloud. After the first load it works offline.
+- No server, account, cloud or home-automation platform. After the first load it works offline.
 - The cooker keeps running its own temperature loop. The app only changes its setpoint.
 
 ### Rules for the building agent
@@ -35,7 +48,8 @@ A local web app that cooks sous vide faster by running the bath hot while the fo
 
 - Native Android app, iPhone support, or running with the screen off.
 - Other cookers, or more than one probe.
-- Active cooling hardware. The app may tell the user to add ice.
+- App-controlled cooling hardware. A fan may run constantly, and the app may ask the user to add ice.
+- Irregular roasts, or any food where the probe can't reach the coldest point.
 - Declaring food safe or pasteurized. The app must not show "safe" or "pasteurized".
 
 ## 3. Architecture
@@ -45,14 +59,15 @@ A local web app that cooks sous vide faster by running the bath hot while the fo
                                             +--> Session --> UI, log
  Anova Nano <--write/notify--> NanoClient --+       |
         ^                                           v
-        +---------- setpoint ---------------- Controller (pure)
+        +---------- setpoint ---------------- Estimator + Planner
 ```
 
 | Module | Responsibility |
 | --- | --- |
 | `protocol/cobs`, `protocol/nano`, `protocol/probe` | Pure byte encoding and decoding. No Bluetooth or DOM. |
 | `ble/NanoClient`, `ble/ProbeClient` | Connections, reassembly, command queue, reconnects. |
-| `control/Controller` | Pure function: state and readings in, desired setpoint and state out. |
+| `control/Estimator` | Pure. Fits the food model to the readings. |
+| `control/Planner` | Pure. Chooses the bath trajectory and next setpoint. |
 | `control/Supervisor` | Safety rules from section 7. The only module allowed to send a setpoint. |
 | `sim/` | Thermal model and fake devices, used by tests and by `?mock=1`. |
 | `session/` | Cook state, logging, storage and CSV export. |
@@ -129,7 +144,7 @@ message DeviceState {            // reported on ASYNC
 - **SensorType:** 0 water, 1 heater, 2 triac, 3 unused, 4 internal, 5 water low, 6 water leak, 7 motor speed.
 - **Alert bits:** 2 cooking started, 4 setpoint reached, 16 water leak, 32 water low, 64 motor stuck, 128 heater over temperature, 256 triac over temperature, 512 timer started, 1024 setpoint changed, 2048 units changed, 4096 reset, 8192 timer expired.
 
-There is no documented "is cooking" field. The Home Assistant client infers it from motor speed plus start, stop and alert events. Do the same.
+There is no documented "is cooking" field. One reference client infers it from motor speed plus start, stop and alert events. Do the same.
 
 ASYNC frames may or may not carry the two-byte header, so the parser must handle both. Do not rely on them: one community library reports that the Nano never sends updates by itself. Poll `GET_SENSORS` every 5 s.
 
@@ -167,6 +182,18 @@ Multi-byte values are little-endian. Accept any message of 30 bytes or more and 
 
 Bit 0 is the least significant bit.
 
+**Prediction status:** read bytes 23-29 as one 56-bit little-endian integer.
+
+| Bits | Field |
+| --- | --- |
+| 0-3 | State: 0 not inserted, 1 inserted, 2 warming, 3 predicting, 4 done |
+| 4-5 | Mode |
+| 6-7 | Type |
+| 8-17 | Prediction setpoint, 0.1°C |
+| 18-27 | Core at heat start, 0.1°C |
+| 28-44 | Seconds remaining |
+| 45-55 | Estimated core: `raw * 0.1 - 20` °C |
+
 **Temperatures:** read bytes 8-20 as one 104-bit little-endian integer. Sensor `i` (T1 is 0) is `(n >> (13 * i)) & 0x1fff`, and °C = `raw * 0.05 - 20`. Use `BigInt`, or byte shifts.
 
 **Virtual sensors:** core is T1 + value (0-5), surface is T4 + value, and ambient is T5 + value. Treat core values 6 and 7 as T1.
@@ -177,75 +204,186 @@ Use only readings in **normal** mode. In instant-read mode, only the first senso
 
 ## 6. Control
 
-### Why this isn't a plain PID
+### The physical setup
 
-The heater can push the bath up, but nothing pulls it down. It cools only by losing heat to the room, so the app must start the descent **before** the core reaches target. PID assumes it can push both ways.
+The Nano can add heat but cannot remove it. So the rig supplies a **constant cooling pull**, and the heater works against it. That gives control in both directions:
+
+- Heater off: the bath falls at its maximum rate.
+- Heater partly on: it falls more slowly, or holds.
+- Heater full: it climbs.
+
+The pull comes from an uncovered, unsleeved tub, plus an optional small fan blowing across the water. The fan simply runs. The app does not control it.
+
+Hand estimates for the owner's 12 qt plastic tub with about 10 L of water, near 140°F:
+
+| Setup | Loss | Fastest drop | Fastest climb |
+| --- | --- | --- | --- |
+| Lid and sleeve off | about 200 W | 0.5°F/min | 1.4°F/min |
+| Same, with a fan | about 375 W (goal) | 1°F/min | 1°F/min |
+
+- **Cooling weakens as the bath cools.** Expect roughly 30% less pull at 130°F than at 145°F.
+- **Water loss:** about 200 mL per hour open, or 400 mL with a fan.
+- **Fan safety:** keep the fan and its cord clear of the water, on a GFCI outlet.
+
+### Two loops
+
+- **Inner loop:** the Nano's own heater control. We don't touch it.
+- **Outer loop:** ours. It estimates the food's state, plans a bath trajectory, and sends the Nano a moving setpoint.
+
+`readings -> Estimator -> Planner -> Supervisor -> Nano`
 
 ### States
 
-`IDLE -> PREHEAT -> BOOST -> TAPER -> HOLD -> DONE`, plus `SAFE` (section 7) and `MANUAL`.
+`IDLE -> PREHEAT -> BOOST -> RIDE_DOWN -> HOLD -> DONE`, plus `SAFE` (section 7) and `MANUAL`.
 
-- **PREHEAT:** bath heads to target + boost. Prompt the user to add the food when it's ready.
-- **BOOST:** setpoint is at the cap.
-- **TAPER:** setpoint follows the control law down.
-- **HOLD:** setpoint equals target. Do not go back to boost automatically.
+- **PREHEAT:** bath heads to its cap. Suggest starting with hot tap water. Prompt the user to add the food when it's ready.
+- **BOOST:** bath sits at its cap.
+- **RIDE_DOWN:** the setpoint falls along the planned ramp.
+- **HOLD:** the setpoint equals target. Prompt for lid on and fan off. Never return to boost automatically.
 
-### Control law, version 1
+### Estimator
 
-Run every 10 s:
+Control is driven by measurement. The user does not have to enter a thickness, though it can be an optional hint.
 
-```
-rate     = smoothed slope of core over the last 2 min
-corePred = core + LEAD * rate
-setpoint = target + clamp(GAIN * (target - corePred), 0, BOOST)
-```
+**Probe placement:** insert it at about 25-35° from flat, with the tip slightly past the middle, so the sensors sit at different depths and span the coldest point.
 
-Enter HOLD once `corePred >= target - 0.3°C`. After TAPER begins, the setpoint may only move down, except in `MANUAL`.
+**Model:** a 1-D slab heated from both faces, driven by the *measured* bath temperature since the food went in. Every 30 s, fit it to the sensors inside the meat by least squares, solving for:
+
+- `tau`, how slowly this piece of food responds
+- the mapping from sensors to depth (scale and center offset)
+- the starting temperature, seeded from the reading before the food went in
+
+**Output:** true center temperature, temperature at any depth, a fit-quality score, and an uncertainty for the center.
+
+**Details to handle**
+
+- Exclude sensors outside the meat. They read close to the bath or bag temperature.
+- The probe is metal and conducts heat along its length, so the center may read warm, especially early. Include this in the simulator and check how much it matters.
+- Sensor spacing is **not in the published spec**. Get it from Combustion or measure it, and keep it in one constant.
+- Until the fit is good enough, treat the coldest in-meat sensor as the center and be conservative.
+- The probe's own "surface" sensor is not the steak's top or bottom face. Don't treat it as one.
+
+### Planner
+
+Every 30 s, choose a bath trajectory with one free variable, `t_hold`:
+
+1. Stay at the bath cap for `t_hold`.
+2. Ramp down to target at `RAMP`.
+3. Hold at target.
+
+Simulate the fitted model forward along that path. Pick the largest `t_hold` (by bisection) for which both are true:
+
+- **Core limit:** the center never peaks above target + 0.5°F, after allowing for the estimate's uncertainty.
+- **Evenness limit:** the peak at the evenness depth stays within the user's limit.
+
+Then carry out only the next step, and plan again. This answers "if I started down now, where would the core peak?" on every cycle.
+
+**The ramp must be achievable.** Set `RAMP` to at most 80% of the measured cooling rate *at the target temperature*, where cooling is weakest. If the measured bath lags the ramp by more than 1°F, lower the rate and replan.
+
+**Send small steps.** Move the setpoint 0.2-0.5°F at a time, so the Nano doesn't shut its heater off and then overcorrect.
+
+**Optional dip:** once everything else works, the plan may let the bath go up to 3°F below target for up to 10 minutes, to catch a core that is about to overshoot. Off by default.
 
 | Parameter | Starting value | Notes |
 | --- | --- | --- |
-| `BOOST` | 15°F | User range 0-25°F |
-| `GAIN` | 1.0 | Tune in simulation |
-| `LEAD` | 300 s | Should depend on the measured cooling rate |
-| Smallest setpoint change sent | 0.5°F | Avoids needless writes |
-| Fastest setpoint write rate | One per 10 s | Safety writes are exempt |
+| Bath cap | target + 10°F | Set by the speed/evenness slider |
+| `RAMP` | 80% of measured cooling at target | About 0.3°F/min without a fan |
+| Setpoint step | 0.2-0.5°F | At most one write per 10 s; safety writes are exempt |
+| Replan interval | 30 s | |
+| Dip | Off | Up to 3°F for 10 min |
 
-**These are starting guesses, not tuned values.** M2 must replace them with values backed by simulation.
+These are design estimates. See section 15 for simulation results.
 
-### Control law, version 2 (only if version 1 misses the goals)
+### Speed versus evenness
 
-Keep a 1-D slab model of the food inside the app, fitted live to the measured bath and core. Every 30 s, simulate forward: "if the setpoint dropped to target now, how high would the core peak?" Stay in BOOST until that peak reaches target, then drop. This handles different thicknesses without hand tuning.
+One slider controls how far past target the outer layers may go. For a 130°F target:
+
+| Setting | Bath cap |
+| --- | --- |
+| Most even | about 138°F |
+| Default | about 140°F |
+| Fastest | about 148°F |
+
+- **Limit each layer's peak, not its final temperature.** Temperatures even out during the hold, but doneness does not reverse.
+- **Judge evenness at a depth**, 1/4 in by default. Searing overcooks the outermost few millimeters anyway, so ignore anything shallower.
+- The surface follows the bath closely, so the bath cap nearly caps the surface too.
+
+### Time estimate
+
+For a steady bath, after the early lag has passed:
+
+`time = tau * ln((bath - core) / (bath - goal))`
+
+Use it for the display and as a check on the simulator. With `tau` = 22 min, roughly right for a 1.5 in steak, and a core at 100°F:
+
+| Bath | Goal | Time |
+| --- | --- | --- |
+| 145°F | 130°F | about 24 min |
+| 130°F | 129°F | about 75 min |
+
+It is not valid while the bath is changing. Step the full model then.
+
+### Using the probe's own prediction
+
+The prediction algorithm runs inside the probe and is not published. We get only its outputs, so it **cannot answer "what if" questions and must not drive the loop**. Its countdown probably assumes current conditions continue, which our loop violates.
+
+Use its estimated core as a cross-check. If it differs from our center by more than 1.5°F for 2 minutes, warn the user, check the probe angle, and stop boosting.
+
+The probe can also track bacterial reduction from time and temperature. That could replace fixed pasteurization timers in a later version. It is out of scope for v1.
+
+### Where this doesn't work
+
+One probe sees one line through the food.
+
+- **Thicker spots lag.** The hold fixes them, since a bath at target can't overshoot them.
+- **Thinner spots race ahead.** Nothing undoes this. They can reach the full bath cap.
+
+The app's guidance should say: probe the **thickest** part, and choose a cap you'd accept at the **thinnest** part. Tie roasts into an even cylinder. If the probe can't reach the coldest point, use a normal constant-temperature cook. Don't stack steaks so they touch, because two act like one of double thickness and take about four times as long.
+
+**Best fits:** steaks, chops, chicken breasts and fish.
 
 ### Simulator
 
-- **Food:** 1-D slab, heated from both sides. Start from diffusivity 1.3e-7 m²/s, conductivity 0.45 W/m·K, surface coefficient 300 W/m²·K.
-- **Bath:** well mixed, 8 L, heater limited to 750 W, loss proportional to (bath - room), and heat drawn by the food.
-- **Sensors:** noise, 5 s polling, dropouts of 5 to 120 s, and a probe placed off-center.
+- **Food:** 1-D slab. Start from diffusivity 1.3e-7 m²/s, conductivity 0.45 W/m·K, surface coefficient 300 W/m²·K.
+- **Bath:** well mixed, 10 L, 750 W heater. Loss of 200-450 W at 140°F, falling as the bath cools. Include the heat drawn by cold food.
+- **Nano's inner loop:** model it as unknown. Try a well-behaved controller, one that cuts the heater at each step down, and one that overcorrects.
+- **Probe:** eight sensors on an angled line, with noise, metal conduction, wrong angle, tip short of center, and dropouts of 5 to 120 s.
 
-Sweep thickness (1, 1.5 and 2 in), starting temperature (fridge and room), bath volume (5-12 L), cooling rate (0.3-1.5°F/min) and boost (10-25°F). For each run, report time to reach target - 1°F, peak core, and peak temperature 5 mm below the surface, against a constant-temperature bath. The last figure shows the cost of speed: a thicker overcooked band.
+Sweep thickness (1, 1.5 and 2 in), starting temperature (fridge and room), bath volume (6-12 L), cooling loss, bath cap (8-18°F) and food load (1 or 2 steaks).
+
+Report time to reach target - 1°F, peak core, and peak at 1/4 in, compared against:
+
+- a constant-temperature bath
+- a **simple baseline:** `setpoint = target + clamp(GAIN * (target - corePred), 0, BOOST)`, where `corePred` projects the core 5 minutes ahead from its recent slope
+
+If the simple baseline performs about as well as the Planner, ship the baseline.
 
 ### Cooldown calibration
 
-A guided screen heats plain water to about 145°F, sets 130°F, logs the descent and fits the cooling rate. Save the result per named pot. Warn that a lid, a different water level or a different pot invalidates it. If no calibration exists, assume slow cooling.
+A guided screen heats plain water to about 145°F, sets the cooker to 120°F, and logs the fall to 125°F. It then fits cooling rate against bath temperature.
 
-If the bath cannot cool fast enough, show "Add ice" with an approximate amount, and carry on safely if the user ignores it.
+Save the result per named setup: container, water level, lid, sleeve and fan. Any change to these invalidates it. With no calibration, assume 0.3°F/min.
+
+**Ice** is the fallback when the bath can't fall fast enough. About 1 lb drops 8-10 L by roughly 12-15°F and adds about 450 mL. Show an approximate amount, and stay safe if the user ignores it.
 
 ## 7. Safety requirements
 
-The Supervisor enforces these regardless of what the Controller asks for.
+The Supervisor enforces these regardless of what the Planner asks for.
 
 | # | Condition | Required behavior |
 | --- | --- | --- |
-| S1 | Any setpoint | Never above target + `BOOST`, target + 25°F, or 180°F, whichever is lowest |
+| S1 | Any setpoint | Never above the user's bath cap, target + 25°F, or 180°F, whichever is lowest. Never more than 3°F below target during automatic control |
 | S2 | No valid probe reading for 30 s while above target | Set the setpoint to target, enter SAFE, sound the alarm |
 | S3 | Cooker disconnected | Alarm at once, retry, and on reconnect write a safe setpoint first. Tell the user the bath may still be hot and to use the cooker's own controls |
-| S4 | Page hidden during BOOST or TAPER | Try to set the setpoint to target immediately. Resume only when the user confirms |
+| S4 | Page hidden during BOOST or RIDE_DOWN | Try to set the setpoint to target immediately. Resume only when the user confirms |
 | S5 | Setpoint written | Read it back. After two mismatches, enter SAFE |
 | S6 | Setpoint changed on the cooker itself | Treat as manual override: pause control and ask |
 | S7 | Water low, water leak, motor stuck or over temperature | Send stop, then alarm |
 | S8 | Implausible reading: core jumps more than 5°F between readings, or probe reports not inserted | Discard it. If it persists for 30 s, apply S2 |
 | S9 | BOOST lasts longer than a limit (default 90 min) | Set the setpoint to target and alert |
 | S10 | Unit unknown, or changed during a cook | Send no setpoint until the unit is re-read |
+| S11 | Poor model fit, or center estimate too uncertain, for 2 min during BOOST | Stop boosting, set the setpoint to target and tell the user |
+| S12 | Long cook, or an estimated water loss over 500 mL | Remind the user to check the water level, and to use the lid if holding |
 
 **Known gap:** if the phone dies or leaves range while the bath is hot, the cooker will probably hold its last setpoint. The app cannot fix that. The cap limits the damage, and M1 checks whether the cooker's timer could act as a backstop.
 
@@ -265,15 +403,15 @@ The Supervisor enforces these regardless of what the Controller asks for.
 ## 9. Screens
 
 1. **Connect:** two device buttons with status, battery warning, and a reminder to close the Anova app.
-2. **Setup:** target temperature, boost amount and pot. Default boost 15°F.
-3. **Cook:** large core, bath and target temperatures, state, time to target once it's meaningful, a chart of core, bath and setpoint, and a STOP button that is always visible.
+2. **Setup:** target temperature, speed/evenness slider, saved bath setup, optional thickness, and a picture of the probe angle.
+3. **Cook:** large core, bath and target temperatures, state, time to target once it's meaningful, a chart of core, bath, setpoint and planned path, estimated temperature by depth, and a STOP button that is always visible.
 4. **Manual:** setpoint control and start/stop. This is the M1 test screen.
 5. **Calibrate:** the cooldown test.
 6. **Log:** past cooks and CSV export.
 
 There is also a **debug panel** that shows raw frames in hex and copies them, so the owner can report hardware results easily.
 
-Each log row holds the time, all eight probe temperatures, the chosen core sensor, bath temperature, setpoint sent, setpoint read back, state and alerts. Store logs on the phone only.
+Each log row holds the time, all eight probe temperatures, the probe's core sensor and estimated core, our fitted center and `tau`, fit quality, bath temperature, setpoint sent, setpoint read back, state and alerts. Store logs on the phone only.
 
 ## 10. Milestones
 
@@ -293,6 +431,7 @@ Connect, Manual and debug screens with real Bluetooth. No automatic control.
 - [ ] The page connects to the probe, and its core reading looks right in ice water and warm water.
 - [ ] Both stay connected together for 60 minutes.
 - [ ] The setpoint changes up and down **mid-cook** without the cooker stopping.
+- [ ] **Ramp test:** lid and sleeve off, lower the setpoint 0.2°F every 30 s for 10 min. Record whether the bath follows smoothly or lurches.
 - [ ] Probe readings keep arriving with the probe in a sealed bag at cooking depth. Record the longest gap.
 - [ ] Record what the cooker does when the page is closed mid-cook.
 - [ ] Record what the cooker does when its timer expires.
@@ -302,13 +441,13 @@ Connect, Manual and debug screens with real Bluetooth. No automatic control.
 
 ### M2: Simulation and controller
 
-Simulator, Controller, Supervisor and parameter sweep.
+Simulator, Estimator, Planner, baseline, Supervisor and parameter sweep. Also replay any real logs from M1.
 
-**Done when:** across the sweep, peak core is at most 1°F above target wherever the pot's cooling rate makes that possible. Report the cases where it isn't. Every rule in section 7 has a test. Tuned values and a results table are added to this doc.
+**Done when:** across the sweep, peak core is at most 1°F above target wherever the bath's cooling rate makes that possible. Report the cases where it isn't. Every rule in section 7 has a test. Tuned values and a results table are added to this doc.
 
 ### M3: Shadow mode and calibration (hardware gate)
 
-The app shows the setpoint it would choose, and the owner applies it by hand. Add the calibration and logging screens.
+The app shows the setpoint it would choose, and the owner applies it by hand. Add the calibration and logging screens. Collect one constant-temperature cook with an angled probe to test the Estimator on real data.
 
 **Done when:** the owner completes one calibration and one shadow cook, and the logs agree reasonably with the simulator.
 
@@ -317,6 +456,8 @@ The app shows the setpoint it would choose, and the owner applies it by hand. Ad
 Enable automatic setpoints behind a clear Start confirmation.
 
 **First cooks:** plain water, then a 1.5 in steak, with the owner present throughout. Check the result with a separate thermometer. No poultry until several cooks have matched predictions.
+
+**Evenness test:** cook two matching steaks, one at each end of the slider, and compare the cut faces.
 
 ## 11. Test strategy
 
@@ -335,7 +476,10 @@ Enable automatic setpoints behind a clear Start confirmation.
 | Probe signal reaches the phone from inside the bath | May need a Combustion Display or Booster as a relay, which uses a different protocol | M1 |
 | AN400-US00 uses the published Nano protocol (the docs don't list model numbers) | Decoder changes | M1 |
 | The probe is safe to submerge. The owner has done it before | Probe damage | Owner confirms the generation |
-| Open-pot cooling is about 1°F per minute | More ice prompts, or less boost | M3 |
+| The Nano follows a slowly falling setpoint smoothly | Bath lurches; needs larger or slower steps | M1 |
+| An open tub cools at about 0.5°F/min, and a fan roughly doubles it | Slower ramp, lower cap, or ice | M3 |
+| Sensor spacing can be found or measured | Depth fit is less accurate; fall back to the coldest sensor | M2 |
+| Heat conducted along the metal probe is small enough to correct | Center reads warm and the bath starts down too early | M2, M3 |
 | Control parameters in section 6 | Overshoot or a slow cook | M2 |
 
 ## 13. References
@@ -344,16 +488,16 @@ Enable automatic setpoints behind a clear Start confirmation.
 | --- | --- | --- |
 | [Anova Nano developer docs](https://developer.anovaculinary.com/docs/devices/nano/overview) | UUIDs, framing, scaling | |
 | [anova-culinary/developer-project-nano](https://github.com/anova-culinary/developer-project-nano) at `2e91249` | `nano.proto`, reference client | Check `LICENSE` before copying |
-| [felipecn/anova-ha](https://github.com/felipecn/anova-ha) at `07678a4` | Working client behavior, Nano test vectors | No license file found. Read it for behavior, but do not copy code |
+| [felipecn/anova-ha](https://github.com/felipecn/anova-ha) at `07678a4` | Protocol example and Nano test vectors only. Home Assistant is not used in this project | No license file found. Do not copy code |
 | [filmkorn/pyanova-nano](https://github.com/filmkorn/pyanova-nano) | Second client, connection quirks | Apache-2.0 |
 | [combustion-inc/combustion-documentation](https://github.com/combustion-inc/combustion-documentation) at `89f2f24` | Probe specification, marked draft | |
 | [combustion-inc/combustion-android-ble](https://github.com/combustion-inc/combustion-android-ble) | Byte order, probe test vector | MIT |
 | [Chrome Web Bluetooth guide](https://developer.chrome.com/docs/capabilities/bluetooth) | Browser constraints | |
 | [Chris Young, "SOUS SPEED"](https://www.youtube.com/watch?v=GapkjSTx3Ao) | The original manual technique | |
 
-## 14. Model results and current implementation
+## 14. Revision 1 results (historical)
 
-Run npm run sweep for the full [864-case table](sweep.csv). These are simulation results only. No physical validation has been reported.
+Run npx tsx sweep-v1.ts for the historical [864-case table](sweep-v1.csv). These are simulation results only. No physical validation has been reported.
 
 | Slab thickness | Mean constant bath minutes | Mean feedback minutes | Max core °C | Max near-surface °C |
 | --- | ---: | ---: | ---: | ---: |
@@ -366,3 +510,37 @@ Arrival is 1°F below a 55°C target. Both baths start preheated. The time compa
 The tested controller uses gain 0.65, lead of 180 + 60 / cooling seconds and an initial boost limited to five minutes of passive cooling. Cooling in °F/min is bounded to 0.3–1.5 for the initial cap. Thus the tested user maxima of 10, 15 and 25°F all produce the same effective cap for a given rate. The 90 minute limit includes preheat in the app. The model measures from immersion. All simulated core peaks met the 1°F limit in this sweep. Other targets, real heater dynamics, probe placement and dropped commands remain unverified.
 
 Calibration is a supervised water-only Nano test. Shadow mode never sends an automatic correction. During automatic feedback the supervisor can request a return to target but cannot ensure delivery after a disconnect, phone failure or browser suspension. User-entered checks are attestations, not independent hardware verification.
+
+## 15. Revision 2 implementation and results
+
+The guided pane, simulator and model are implemented. No owner hardware sessions or angled-probe logs were available. The M1 and M3 checklists remain open. Passing tests in simulation never completes a physical check.
+
+### Which controller runs
+
+The automatic and default shadow modes use the five-minute slope baseline with unit gain, a one-way descent, the same cooling constraint as the planner and the same model checks. Planner shadow is available for comparison. Constant reference records sensor data without changing the Nano. No mode commands below the final target. The optional dip remains off.
+
+Each requested ceiling is reduced to at most 15 minutes of measured cooling at target, subject to the section 7 absolute limits. For example, 0.3°F/min permits 4.5°F of extra heat. The requested default remains 10°F. Both controllers use an 80% ramp budget. A lag over 1°F reduces that budget by 25% per plan down to 40% of its original value. The ramp waits for 0.2°F of movement and requests at most 0.5°F per step except for final corrections and safety writes. Native unit quantization can vary the physical step. The slider maps requested headroom of 8–18°F to a modeled 1–6°F peak allowance at ¼ inch. The baseline relies on the cooling limit and the modeled comparisons rather than enforcing a forecast peak at runtime.
+
+The estimator replays measured bath samples through six symmetric slab modes with an extrapolated boundary at k/h. It searches thickness, projected pitch and center position and solves for a start temperature near the first cold reading. It uses the latest eight readings for the residual, excluding channels within 0.45°C of the bath. Geometry comes from the fit. No manufacturer spacing was verified. SENSOR_PITCH_MM is unset, and the 7 mm spacing used to generate synthetic probe readings is an assumption only. The depth display is an estimate.
+
+Fit acceptance requires 30 seconds, three in-meat channels, RMS error below 0.8°C and uncertainty at most 0.5°C. Uncertainty is a heuristic based on residuals, disagreement with the coldest sensor and estimated tip placement. It is not a confidence interval. A persistent poor fit or discrepancy above 1.5°F against a warming or predicting probe ends boost after two minutes. Check water at two hours or 500 mL estimated loss, whichever comes first. The estimate uses 200 mL/h open and 400 mL/h with a fan.
+
+### Simulation evidence
+
+Run npm run sweep for the [current comparisons](sweep.csv). The [initial exploration](sweep-unrestricted.csv) used unrestricted caps, a coarser pitch search and different stepping for the baseline. Eleven of its 324 planner runs exceeded the 1°F margin, all with one-inch slabs. That table is retained to expose failures. The comparison below uses the same step and fit checks in both feedback arms.
+
+| Method | Mean minutes, 1 in | 1.5 in | 2 in | Overall mean | Highest center °C | Highest ¼ in °C | Core violations | Layer violations |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Constant | 47.57 | 99.85 | 171.22 | 106.21 | 55.0022 | 55.0022 | 0 | n/a |
+| Baseline | 39.80 | 89.88 | 164.25 | 97.98 | 55.0022 | 55.5097 | 0 | 0 |
+| Planner | 38.78 | 93.52 | 169.72 | 100.68 | 55.2100 | 56.1744 | 0 | 2 |
+
+The baseline was faster on average and had fewer modeled layer violations. The planner was slightly faster for one-inch slabs. Fit uncertainty caused an early target fallback in 204 baseline and 180 planner runs. These counts are a major limitation. The apparent performance depends on those fallbacks. Do not interpret these comparisons as hardware validation.
+
+The sweep covers 324 configurations per method, a 55°C target, 4 or 21°C initial food, 1–2 inch thickness in half-inch increments, 6/10/12 L, 200/375/450 W loss at 60°C, 8/10/18°F requested headroom and one or two pieces. Each independent finite-difference simulation runs for four hours starting at immersion. Arrival means first crossing 1°F below target. Loss changes 4% of reference per °C. The synthetic inner loop can track, interrupt heating for eight seconds after a decrease, or overcorrect. The variant column rotates those behaviors with angle, tip placement, deterministic noise, an early conductive bias and gaps of 0/5/30/120 seconds. Those perturbations are coupled, not a full independent factorial sweep. All commands are assumed delivered. A new validation set across other targets and real sensor traces is still needed.
+
+### Physical validation
+
+Calibration combines ASYNC observations with the connectivity interval and separates ice and warm samples. All nine steps have evidence stored locally against the selected device pair. The comparison tolerance of 1°C, 60-second bag interval, and ramp screening thresholds of 0.5°F between samples and 1°F lag are provisional. Check the actual motor and display. Sampled status cannot exclude brief stops between polls. The 35°C bench test is a low-temperature screen and does not establish ramp tracking at cooking temperatures. Save the raw diagnostics before closing the page.
+
+Follow the plain-water guide in README.md. Record the container, fill, lid, sleeve and fan. The calibration fits local slopes against temperature from the 145–125°F descent with a 120°F setpoint. Confirm probe immersion limits and keep electrical equipment clear of water. Log a constant-bath reference and run npm run replay -- path/to/session.csv. Compare fitted depth, estimated core and observed response before evaluating shadow control. Automatic mode requires measured guide completion, a named curve, a qualifying shadow run and explicit review. The owner still needs to perform the matching-steak comparison. No automatic control is required to gather these results.
