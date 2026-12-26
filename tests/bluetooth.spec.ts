@@ -209,3 +209,102 @@ for (const mode of [
       }
     }
   });
+test("Nano Start with a latched timer flag keeps calibrating until a new expiry", async ({
+  page,
+}) => {
+  await page.clock.install();
+  const water = [...integer(13230), 16, 4, 24, 0];
+  const sensors = (rpm: number) => {
+    const motor = [...integer(rpm), 16, 2, 24, 7];
+    return [
+      ...frame(Cmd.Sensors, [
+        10,
+        water.length,
+        ...water,
+        10,
+        motor.length,
+        ...motor,
+      ]),
+    ];
+  };
+  const flags = (before: number, after: number) => [
+    ...frame(27, [...integer(before), 16, ...integer(after).slice(1)]),
+  ];
+  await page.addInitScript(
+    (data) => {
+      const channel = () =>
+        Object.assign(new EventTarget(), {
+          value: new DataView(new ArrayBuffer(0)),
+          startNotifications: async () => {},
+        });
+      const rx = channel(),
+        events = channel();
+      function send(ch: typeof rx, packet: number[]) {
+        ch.value = new DataView(Uint8Array.from(packet).buffer);
+        ch.dispatchEvent(new Event("characteristicvaluechanged"));
+      }
+      let running = false;
+      const tx = {
+        writeValueWithResponse: async (bytes: Uint8Array) => {
+          const cmd = bytes[2];
+          if (cmd === 10) {
+            running = true;
+            send(events, data.latched);
+          }
+          if (cmd === 11) running = false;
+          send(rx, cmd === 5 && running ? data.motor : data.replies[cmd]);
+        },
+      };
+      const service = {
+        getCharacteristic: async (id: string) =>
+          id.startsWith("0e140001")
+            ? tx
+            : id.startsWith("0e140002")
+              ? rx
+              : events,
+      };
+      const device = Object.assign(new EventTarget(), {
+        id: "nano",
+        gatt: {
+          connect: async () => ({ getPrimaryService: async () => service }),
+        },
+      });
+      Object.defineProperty(navigator, "bluetooth", {
+        value: { requestDevice: async () => device },
+      });
+      window.addEventListener("expire", () => {
+        send(events, data.cleared);
+        send(events, data.expired);
+      });
+    },
+    {
+      latched: flags(8192, 8194),
+      cleared: flags(8194, 2),
+      expired: flags(2, 8194),
+      motor: sensors(1100),
+      replies: {
+        3: [...frame(Cmd.Set)],
+        4: [...frame(Cmd.Target, integer(1450))],
+        5: sensors(0),
+        7: [...frame(Cmd.Units, integer(1))],
+        10: [...frame(Cmd.Start)],
+        11: [...frame(Cmd.Stop)],
+      } as Record<number, number[]>,
+    },
+  );
+  await page.goto("/");
+  await page.click("[data-page=cal]");
+  await page.click("#potConnect");
+  await page.click("#scaleF");
+  await expect(page.locator("#heat")).toBeEnabled();
+  page.once("dialog", (dialog) => dialog.accept());
+  await page.click("#heat");
+  await page.clock.runFor(6500);
+  await expect(page.locator("#coolPhase")).toHaveText("Heating");
+  await page.click("#diagLink");
+  await expect(page.locator("pre")).toContainText("timer expiry unchanged");
+  await page.evaluate(() => window.dispatchEvent(new Event("expire")));
+  await expect(page.locator("#fit")).toContainText("Nano timer expired");
+  await expect(page.locator("#fit")).toContainText("Stop acknowledged");
+  await expect(page.locator("#state")).toHaveText("Idle");
+});

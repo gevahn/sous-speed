@@ -460,8 +460,17 @@ async function connect(
                 render();
               }
               if (s.alerts & 2 && !(s.previous & 2)) running(true);
-              if (s.alerts & 8192 && job?.auto)
-                pauseFlow("Timer expired", true);
+              // A previous timer can remain flagged when Start changes other bits.
+              if (s.alerts & 8192 && !(raised & 8192))
+                log("Nano timer expiry unchanged from previous status");
+              if (raised & 8192 && job?.auto) {
+                if (job.cal) {
+                  cooldownResult =
+                    "Nano timer expired. Clear the timer on the cooker before retrying.";
+                  void stop();
+                  warn("Nano timer expired. Stop requested.");
+                } else pauseFlow("Timer expired", true);
+              }
               if (raised & 512)
                 show("remaining", "Countdown started on the Nano.");
               if (raised & 8192) {
