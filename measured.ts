@@ -1,6 +1,6 @@
 import { steakRun, type Strategy } from "./src/sim/steakRun";
 import type { Options } from "./src/sim/revision2";
-import { fanBath } from "./src/sim/fanBath";
+import { measuredBath } from "./src/sim/measuredBath";
 import { fahrenheit as F } from "./src/temperature";
 import { writeFileSync } from "node:fs";
 const lines = [
@@ -17,7 +17,7 @@ function run(group: string, strategy: Strategy, opts: Options = {}) {
       opts.seed ?? 0,
       opts.alpha ?? 1.3e-7,
       opts.lossScale ?? 1,
-      opts.fanBath?.effectiveWatts ?? fanBath.effectiveWatts,
+      opts.measuredBath?.effectiveWatts ?? measuredBath.effectiveWatts,
       ...[
         F(r.trace[0][3]),
         r.ride < 0 ? null : r.ride,
@@ -61,7 +61,9 @@ for (const strategy of ["current", "candidate"] as const) {
   );
   for (const alpha of [1.1e-7, 1.2e-7, 1.4e-7, 1.5e-7])
     run("diffusivity", strategy, { alpha });
-  run("power", strategy, { fanBath: { ...fanBath, effectiveWatts: 750 } });
+  run("power", strategy, {
+    measuredBath: { ...measuredBath, effectiveWatts: 750 },
+  });
   for (const lossScale of [0.5, 0.75, 0.9, 1.1])
     run("cooling", strategy, { lossScale });
 }

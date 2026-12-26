@@ -1,18 +1,18 @@
 import type { steakRun } from "./steakRun";
 import { plotSession } from "../chart";
 import { celsius, type Temperature } from "../temperature";
-import { fanBath } from "./fanBath";
+import { measuredBath } from "./measuredBath";
 export function comparison(display: () => Temperature) {
   const panel = document.createElement("article");
   panel.className = "pane";
   panel.id = "comparison";
   panel.innerHTML = `
-<div class="row">1½″ steak · 10 L fan bath <small>Model</small></div>
+<div class="row">1½″ steak · 10 L · Fan off <small>Model</small></div>
 <p id="conditions"></p>
 <label>Strategy<select id="strategy"><option value="candidate">Faster · experimental</option><option value="current">Current controller</option><option value="constant">Constant bath</option></select></label>
-<div class="fields"><label>Cooling<select id="lossScale"><option value="1">Measured</option><option value=".75">75%</option><option value=".5">50%</option></select></label>
+<div class="fields"><label>Actual cooling<select id="lossScale"><option value="1">As measured</option><option value=".75">75% · stress</option><option value=".5">50% · stress</option></select></label>
 <label>Heat diffusion<select id="alpha"><option value="1.3e-7">Typical</option><option value="1.1e-7">Slower</option><option value="1.4e-7">Faster</option><option value="1.5e-7">Fastest</option></select></label></div>
-<p role="status" id="runStatus"></p>
+<p id="lossNote"></p><p role="status" id="runStatus"></p>
 <div id="modelResult" hidden>
 <div class="temperatures"><div>To target<b id="arrival"></b></div><div>Peak core<b id="peak"></b></div><div>¼″ deep<b id="layer"></b></div></div>
 <div class="legend"><i></i>Bath<i class="blue"></i>Core<span></span>Setpoint</div>
@@ -33,8 +33,13 @@ export function comparison(display: () => Temperature) {
       " → " +
       temp(celsius(130), 0) +
       " · " +
-      d.rate(fanBath.controllerRate) +
+      d.rate(measuredBath.controllerRate) +
       " calibrated · Fahrenheit Nano";
+    const fraction = Number(pick("lossScale"));
+    find("lossNote").textContent =
+      fraction === 1
+        ? "Baseline measured with the fan off."
+        : `Stress test · The bath loses heat at ${fraction * 100}% of the measured fan-off rate. The controller still expects the full rate.`;
     if (!result) return;
     const r = result;
     const mins = (n: number) => n.toFixed(1) + " min";
@@ -70,7 +75,9 @@ export function comparison(display: () => Temperature) {
         : "") +
       (r.exact === null ? " · Exact target not reached in 4 h." : "");
     find("fallback").textContent = r.reason
-      ? "Simulated fallback · " + r.reason
+      ? r.reason.includes("lagging")
+        ? "Simulated fallback · The water stayed hotter than requested. Lowering the setpoint cannot actively cool the bath."
+        : "Simulated fallback · " + r.reason
       : "";
   }
   let worker: Worker | undefined;

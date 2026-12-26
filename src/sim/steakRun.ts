@@ -1,5 +1,5 @@
 import { simulate, type Options } from "./revision2";
-import { fanBath } from "./fanBath";
+import { measuredBath } from "./measuredBath";
 import { celsius as C, fahrenheit as F } from "../temperature";
 export const candidate = { capMinutes: 21, rampFraction: 0.9 };
 export type Strategy = "current" | "candidate" | "constant";
@@ -22,7 +22,7 @@ export function steakRun(
     strategy === "constant" ? "constant" : "planner",
     {
       steak: true,
-      fanBath,
+      measuredBath,
       target: C(130),
       unit: "F",
       hint: 38.1,

@@ -11,7 +11,7 @@ import { Override, Supervisor } from "./control/Supervisor";
 import { probe } from "./protocol/probe";
 import { Cmd, nanoFaults, value } from "./protocol/nano";
 import { celsius, fahrenheit, temperature } from "./temperature";
-import { fanBath } from "./sim/fanBath";
+import { measuredBath } from "./sim/measuredBath";
 import { simulator } from "./sim/devices";
 import { curve, coolingAt } from "./control/cooling";
 import {
@@ -934,7 +934,7 @@ function config(): Setup {
     diffusivity: food.current().alpha,
     cooling:
       mock && steakProfile()
-        ? fanBath.controllerRate
+        ? measuredBath.controllerRate
         : coolingAt(ui.pots[name], fahrenheit(target)),
   };
 }
@@ -1074,8 +1074,10 @@ function renderFlow() {
   if (steak)
     show(
       "steakInfo",
-      `${scale.format(celsius(40))} start · ${scale.format(celsius(130))} target · 10 L open tub with fan. Shadow and automatic use the tuned planner. Select a matching calibration. The 10 L simulation reached target in 64 min with a late estimator warning at +${scale.difference(12 / 1.8)} and ${scale.rate(fanBath.controllerRate)} cooling near target. ` +
-        (mock ? "Demo readings are accelerated." : ""),
+      `${scale.format(celsius(40))} start · ${scale.format(celsius(130))} target · 10 L. ` +
+        (mock
+          ? `Fan-off calibration · ${scale.rate(measuredBath.controllerRate)} near target. Demo readings are accelerated.`
+          : "This preset requires an open tub with the fan on. Select a matching calibration."),
     );
 
   const blocked = busy || stopping || restoring || !!recover;
@@ -1163,7 +1165,7 @@ function renderFlow() {
           ". " +
           (cap(cfg) < requested - 1e-6
             ? steak && boost > 12
-              ? "The fan preset caps extra heat at +" +
+              ? "The steak preset caps extra heat at +" +
                 scale.difference(12 / 1.8) +
                 " and may reduce it further for cooling. "
               : "Cooling or the temperature ceiling limits the bath. "
@@ -1301,7 +1303,7 @@ function renderFlow() {
           ? "Preheating. Start with warm water and wait for the bath and probe."
           : "Bath ready. Add food and confirm below."
         : j.stage === "Hold"
-          ? "Holding final setpoint. Turn off the fan and put the lid on."
+          ? "Holding final setpoint. Turn off any fan and put the lid on."
           : "Tracking core temperature.";
     show(
       "dial",
@@ -1426,7 +1428,9 @@ function begin(cal = "", resume = false) {
     cal
       ? "Calibration · " + cal
       : (cfg.steak
-          ? "Fan steak · "
+          ? mock
+            ? "Steak demo · "
+            : "Fan steak · "
           : food.current().protein + " " + food.current().name + " · ") +
           (auto ? "Automatic" : field("method").value) +
           " · " +
@@ -1783,13 +1787,14 @@ resetButton(true);
 resetButton(false);
 edit();
 if (mock) {
-  if (new URLSearchParams(location.search).get("fan") === "1") {
+  const params = new URLSearchParams(location.search);
+  if (params.get("bath") === "1" || params.get("fan") === "1") {
     void import("./sim/comparison").then(({ comparison }) => {
       redrawComparison = comparison(() => scale);
     });
   } else {
     const link = document.createElement("a");
-    link.href = "?mock=1&fan=1";
+    link.href = "?mock=1&bath=1";
     link.textContent = "Compare steak simulations →";
     el("note").after(link);
   }

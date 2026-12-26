@@ -36,7 +36,7 @@ export function panes(mock: boolean) {
 <p id="speed"></p>
 </div>
 <p class="foodNote"><span id="foodSafety"></span> <a href="https://www.foodsafety.gov/food-safety-charts/safe-minimum-internal-temperatures" target="_blank" rel="noopener">USDA guidance</a></p>
-<label>Cook profile<select id="preset"><option value="standard">Custom</option><option value="steak">1½-inch steak · 10 L with fan</option></select></label><p id="steakInfo" hidden></p><div class="fields"><label>Mode<select id="method"><option>Shadow</option><option>Baseline shadow</option><option>Automatic</option><option>Constant reference</option></select></label>
+<label>Cook profile<select id="preset"><option value="standard">Custom</option><option value="steak">1½-inch steak · 10 L ${mock ? "fan off" : "with fan"}</option></select></label><p id="steakInfo" hidden></p><div class="fields"><label>Mode<select id="method"><option>Shadow</option><option>Baseline shadow</option><option>Automatic</option><option>Constant reference</option></select></label>
 
 <label>Pot<select id="pot"></select></label>
 <label>Water (L)<input id="litres" type="number" min="6" max="12" value="10"></label><label>Thickness (in, optional)<input type="number" min="0.6" max="2.9" step="0.1" id="thickness" placeholder="Auto"></label></div>

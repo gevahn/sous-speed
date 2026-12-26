@@ -1,4 +1,4 @@
-import { lossWatts, type FanBath } from "./fanBath";
+import { lossWatts, type MeasuredBath } from "./measuredBath";
 import { fahrenheit, celsius } from "../temperature";
 import { session, update } from "../control/feedback";
 import { cap, type Phase } from "../control/Planner";
@@ -13,7 +13,7 @@ export type Scenario = {
 };
 export type Options = {
   tuning?: { capMinutes: number; rampFraction: number };
-  fanBath?: FanBath;
+  measuredBath?: MeasuredBath;
   target?: number;
   gap?: number;
   mode?: number;
@@ -42,10 +42,10 @@ export function simulate(
   method: "constant" | "baseline" | "planner",
   opts: Options = {},
 ) {
-  const fan = opts.fanBath;
+  const measured = opts.measuredBath;
   if (
-    fan &&
-    (litres !== fan.litres ||
+    measured &&
+    (litres !== measured.litres ||
       Math.abs(fahrenheit(opts.target ?? 55) - 130) > 1e-6)
   )
     throw Error("Measured bath expects a 10 L session targeting 130°F");
@@ -68,7 +68,7 @@ export function simulate(
     simulationTuning: opts.tuning,
     boost,
     cooling:
-      fan?.controllerRate ??
+      measured?.controllerRate ??
       (loss * (1 + 0.04 * (target - 60)) * 108) / 4184 / litres,
   };
   let set = method === "constant" ? target : cap(cfg),
@@ -136,7 +136,7 @@ export function simulate(
         {
           time: t,
           bath:
-            fan && opts.unit === "F"
+            measured && opts.unit === "F"
               ? celsius(Math.round(fahrenheit(bath) * 10) / 10)
               : opts.steak
                 ? Math.round(bath * 10) / 10
@@ -173,15 +173,15 @@ export function simulate(
     [a, b] = [b, a];
     const drain =
       (opts.lossScale ?? 1) *
-        (fan
-          ? lossWatts(fan, fahrenheit(bath))
+        (measured
+          ? lossWatts(measured, fahrenheit(bath))
           : loss * Math.max(0, 1 + 0.04 * (bath - 60))) +
       flux * 0.04 * load;
     const power =
       mode === 1 && cut >= 0 && t - cut < 8
         ? 0
         : Math.min(
-            fan?.effectiveWatts ?? 750,
+            measured?.effectiveWatts ?? 750,
             Math.max(
               0,
               drain +
