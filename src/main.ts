@@ -338,7 +338,11 @@ async function connect(
       ready = false;
       water = actual = undefined;
       running(false);
-      warn("Cooker disconnected. Retrying without restarting.");
+      warn(
+        bench
+          ? "Hardware test disconnected. Stop unconfirmed. Check the Nano controls."
+          : "Cooker disconnected. Retrying without restarting.",
+      );
     }
     input(id).disabled = true;
     badge(isProbe, "Retrying");
@@ -382,6 +386,7 @@ async function connect(
 
               const reason = nanoFaults(s.alerts);
               const raised = s.alerts & ~s.previous;
+              control.nano.observeTimer(raised);
               log(
                 "Nano flags " +
                   s.previous +

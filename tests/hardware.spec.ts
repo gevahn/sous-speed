@@ -53,6 +53,12 @@ test("guided hardware run, automatic evidence and closure recovery", async ({
   await page.click("#report");
   const file = await pending;
   expect(file.suggestedFilename()).toBe("hardware.txt");
+  const report = await (
+    await import("node:fs/promises")
+  ).readFile(await file.path(), "utf8");
+  expect(report).toContain("Recent timer events");
+  expect(report).toContain("Hardware timer · First zero");
+  expect(report).toContain("Hardware timer · Stop acknowledged");
   expect(await page.evaluate(() => document.body.scrollWidth)).toBe(375);
 });
 test("cancel prevents subsequent heating commands", async ({ page }) => {

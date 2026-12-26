@@ -66,6 +66,7 @@ export async function testCooker(
     trace("Timer readback " + minutes + " min");
     return minutes;
   }
+  let failure = "";
   let bath = 0;
   let started = false,
     detail = "";
@@ -177,63 +178,114 @@ export async function testCooker(
         rows.join("\n");
     } else {
       check();
+      n.timerEvents = {};
+      const events = n.timerEvents;
+      const start = performance.now();
       await n.ask(Cmd.Timer, 1);
-      const start = Date.now();
+      check();
       const initial = await remaining();
-      if (initial !== 1)
-        throw Error("Requested 1 min but Nano returned " + initial + " min.");
+      if (initial !== 1 && !(initial === 0 && events.started !== undefined))
+        throw Error(
+          "Requested 1 min but Nano returned " +
+            initial +
+            " min without confirming the timer.",
+        );
+      let zeroAt: number | undefined =
+        initial === 0 ? performance.now() : undefined;
       for (;;) {
+        const elapsed = Math.floor((performance.now() - start) / 1000);
         status(
-          "Timer set · waiting for expiry · " +
-            Math.floor((Date.now() - start) / 1000) +
+          (zeroAt === undefined
+            ? "Timer set"
+            : "Zero minutes · checking for remaining seconds") +
+            " · waiting for expiry · " +
+            elapsed +
             " s elapsed",
         );
         await wait(5000);
         const left = await remaining();
+        check();
         const speed = await read(expected);
-        const elapsed = Math.round((Date.now() - start) / 1000);
-        if (left === 0) {
-          if (elapsed < 45)
-            throw Error("Timer cleared early after " + elapsed + " seconds.");
-          detail =
-            display().format(expected) +
-            " · Timer read 1 → 0 min after " +
-            elapsed +
-            " s · motor " +
-            speed +
-            " at zero (" +
-            (speed > 0 ? "running" : "stopped") +
-            ")";
-          break;
-        }
-        if (speed <= 0)
-          throw Error(
-            "Motor stopped before app Stop · timer " +
-              left +
-              " min, elapsed " +
-              elapsed +
-              " s.",
-          );
-        if (left !== 1)
+        const now = performance.now();
+        const seconds = Math.round((now - start) / 1000);
+        if (left !== 0 && left !== 1)
           throw Error(
             "Unexpected timer reading " +
               left +
               " min after " +
-              elapsed +
+              seconds +
               " s.",
           );
-        if (elapsed >= 600) throw Error("Timer did not expire in 10 minutes.");
+        if (left === 0 && zeroAt === undefined) {
+          zeroAt = now;
+          trace(
+            "First zero after " + seconds + " s · checking expiry and motor",
+          );
+        }
+        // A whole-minute timer can return zero throughout its last minute.
+        // Anchor to the countdown event when available, since heating can delay it.
+        const countdown = events.started ?? start;
+        const expired = events.expired !== undefined;
+        if (events.expired !== undefined && events.expired - countdown < 55000)
+          throw Error("Nano reported early timer expiry.");
+        if (
+          left === 0 &&
+          (expired || (speed === 0 && now - countdown >= 55000))
+        ) {
+          detail =
+            display().format(expected) +
+            (initial === 1
+              ? " · Timer read 1 → 0 min"
+              : " · Timer start confirmed, read 0 min") +
+            " · " +
+            (expired
+              ? "Nano reported expiry"
+              : "motor stopped without expiry alert") +
+            " after " +
+            seconds +
+            " s · motor " +
+            speed +
+            (speed > 0 ? " (running)" : " (stopped)");
+          trace(detail);
+          break;
+        }
+        if (speed <= 0)
+          throw Error(
+            "Motor stopped before confirmed expiry · timer " +
+              left +
+              " min, elapsed " +
+              seconds +
+              " s.",
+          );
+        const limitFrom = events.started ?? zeroAt;
+        if (limitFrom !== undefined && now - limitFrom >= 75000)
+          throw Error(
+            "Expiry unconfirmed. No expiry alert or motor stop within 75 seconds.",
+          );
+        if (now - start >= 600000)
+          throw Error("Timer did not expire in 10 minutes.");
       }
     }
   } catch (e) {
-    trace("Test interrupted · " + String(e));
+    failure = String(e);
+    trace("Test interrupted · " + failure);
     throw e;
   } finally {
     if (started && !signal.aborted) {
       const reason = detail ? "test complete" : "test interrupted";
       trace("App requesting Stop · " + reason);
       status("Requesting Stop · " + reason);
-      await c.stop();
+      try {
+        await c.stop();
+        trace("Stop acknowledged");
+      } catch (e) {
+        throw Error(
+          (failure ? failure + " " : "") +
+            "Stop unconfirmed (" +
+            String(e) +
+            "). Check the Nano controls.",
+        );
+      }
     }
   }
   await wait(2500);

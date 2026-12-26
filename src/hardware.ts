@@ -22,7 +22,7 @@ const descriptions = (d: Temperature) => [
   `Put the probe in the same stirred, warm water as the Nano. Let both readings settle. Use water above ${d.format(20)}.`,
   "Seal the probe in a bag at cooking depth within its immersion limits. Keep it there for one minute. A 30-second signal gap interrupts the test.",
   `Remove the probe and leave it connected nearby. With plain water between the fill marks, start from idle. The test sets ${d.format(benchTarget)} → ${d.format(benchLower)} → ${d.format(benchTarget)}, checks the motor and readbacks, then stops the Nano on purpose. Start the timer test separately.`,
-  `Stay at the Nano with plain water near ${d.format(benchTarget)}. The test sets ${d.format(benchTarget)}, sets a one-minute timer and reads its countdown and motor. It requests Stop after expiry or timeout.`,
+  `Stay at the Nano with plain water near ${d.format(benchTarget)}. The test sets ${d.format(benchTarget)}, sets a one-minute timer and watches for expiry or the motor stopping. Zero minutes can still mean seconds remain. The app requests Stop when the test ends.`,
   `Remove lid and sleeve. Start with plain water near ${d.format(benchTarget)}. After settling, the test lowers the setpoint toward ${d.format(rampTarget(20))} in 20 steps, one every 30 seconds, records bath response and requests Stop. Keep this page visible.`,
   "Keep the phone awake, this page visible and both devices nearby. The Nano can stay idle. A disconnect, hidden page or stale signal restarts the uninterrupted interval. ASYNC silence is recorded too.",
   `Set ${d.format(benchTarget)} in the cooker controls below and start with plain water. Hot water can scald. Save the current reading here. Close the tab, stay beside the Nano and stop it at its own controls. Reopen the app and report what happened.`,
@@ -49,6 +49,7 @@ type RecordBook = {
   closure?: string;
   link?: string;
   failures?: string[];
+  traces?: Partial<Record<BenchKind, string[]>>;
 };
 export type BenchKind = "changes" | "timer" | "ramp";
 function samplesRange(d: Temperature, values: number[], absolute: boolean) {
@@ -87,6 +88,7 @@ export function hardware(
     lastTick = 0,
     qualified = book.link ?? "";
   let active = false;
+  let recording: BenchKind | undefined;
   const period = mock ? 30 : 3600;
   const sensorSec = mock ? 6 : 60;
   const text = (id: string, value: string) => (field(id).textContent = value);
@@ -96,6 +98,18 @@ export function hardware(
 
   function frame(channel: string, line: string) {
     if (channel === "ASYNC") asyncPackets++;
+    if (
+      recording &&
+      /^(Hardware |Nano flags |Nano .* failed|App |Cooker disconnected|Nano fault|ASYNC$)/.test(
+        channel,
+      )
+    ) {
+      const traces = (book.traces ??= {});
+      const rows = (traces[recording] ??= []);
+      rows.push(line);
+      if (rows.length > 96) rows.shift();
+      persist();
+    }
     if (
       !book.pair ||
       index >= titles.length ||
@@ -433,6 +447,7 @@ export function hardware(
       )
         return;
       active = true;
+      recording = kind;
       msg = "Checking Nano…";
       try {
         const detail = await run(kind);
@@ -445,6 +460,7 @@ export function hardware(
         ];
         persist();
       } finally {
+        recording = undefined;
         active = false;
       }
       if (index === 5 && kind === "changes")
@@ -513,6 +529,10 @@ export function hardware(
               : "Pending"),
         ),
         ...(book.failures ?? []),
+        ...Object.entries(book.traces ?? {}).flatMap(([kind, rows]) => [
+          "Recent " + kind + " events",
+          ...rows,
+        ]),
         field("notes").value,
         field("pots").textContent,
         "Sample Bluetooth packets",

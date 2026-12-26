@@ -4,6 +4,11 @@ import type { Request } from "./link";
 export class NanoClient {
   unit: number | null = null;
   revision = 0;
+  timerEvents: { started?: number; expired?: number } = {};
+  observeTimer(raised: number) {
+    if (raised & 512) this.timerEvents.started ??= performance.now();
+    if (raised & 8192) this.timerEvents.expired ??= performance.now();
+  }
   bathScale: Unit | undefined;
   private get scale() {
     if (this.unit === null) throw Error("Unknown units");
