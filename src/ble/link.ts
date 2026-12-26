@@ -23,9 +23,33 @@ export function choose(isProbe: boolean, all: boolean) {
     optionalServices: [service],
   });
 }
-async function service(device: BluetoothDevice, id: string) {
-  const server = await device.gatt!.connect();
-  return server.getPrimaryService(id);
+type Progress = (stage: string) => void;
+export async function timed<T>(
+  name: string,
+  operation: Promise<T>,
+  ms = 12000,
+): Promise<T> {
+  let timer: number | undefined;
+  try {
+    return await Promise.race([
+      operation,
+      new Promise<never>((_, reject) => {
+        timer = window.setTimeout(() => reject(Error(name + " timed out")), ms);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+async function service(
+  device: BluetoothDevice,
+  id: string,
+  progress: Progress,
+) {
+  progress("Connecting");
+  const server = await timed("Bluetooth connection", device.gatt!.connect());
+  progress("Finding service");
+  return timed("Service discovery", server.getPrimaryService(id));
 }
 function bytes(view: DataView) {
   return new Uint8Array(view.buffer, view.byteOffset, view.byteLength);
@@ -37,26 +61,63 @@ async function subscribe(
   c.addEventListener("characteristicvaluechanged", () =>
     receive(bytes(c.value!)),
   );
-  await c.startNotifications();
+  await timed("Enable notifications", c.startNotifications());
 }
 export async function connectProbe(
   device: BluetoothDevice,
   receive: (b: Uint8Array) => void,
+  progress: Progress = () => {},
 ) {
-  const s = await service(device, probe(0)).catch(() => {
-    throw Error("Choose the thermometer itself, not the Booster or Display.");
+  const s = await service(device, probe(0), progress).catch((e) => {
+    if (e.name === "NotFoundError")
+      throw Error("Choose the thermometer itself, not the Booster or Display.");
+    throw e;
   });
-  const c = await s.getCharacteristic(probe(1));
-  await subscribe(c, receive);
-  if (c.properties.read) await c.readValue();
+  progress("Finding status");
+  const c = await timed(
+    "Probe status discovery",
+    s.getCharacteristic(probe(1)),
+  );
+  let got = false;
+  let resolveFirst!: () => void;
+  const first = new Promise<void>((resolve) => {
+    resolveFirst = resolve;
+  });
+  const deliver = (b: Uint8Array) => {
+    receive(b);
+    if (!got && b.length >= 30) {
+      got = true;
+      resolveFirst();
+    }
+  };
+  progress("Subscribing");
+  await subscribe(c, deliver);
+  if (!got) {
+    progress("Waiting for data");
+    // A successful GATT read may also dispatch a notification. Consume it once.
+    if (c.properties.read)
+      void c
+        .readValue()
+        .then((v) => {
+          if (!got) deliver(bytes(v));
+        })
+        .catch((e) => {
+          if (!got) progress("Waiting for notification (" + String(e) + ")");
+        });
+    await timed("First probe status", first, 15000);
+  }
 }
 export async function connectNano(
   device: BluetoothDevice,
   log: Log,
   update: (s: ReturnType<typeof status>) => void,
+  progress: Progress = () => {},
 ): Promise<Request> {
-  const s = await service(device, nano(0)),
-    tx = await s.getCharacteristic(nano(1));
+  const s = await service(device, nano(0), progress);
+  progress("Finding channels");
+  const channel = (i: number) =>
+    timed("Nano channel " + i, s.getCharacteristic(nano(i)));
+  const tx = await channel(1);
   const rx = new Frames(),
     events = new Frames();
   let pending: ((b: Uint8Array) => void) | undefined,
@@ -70,7 +131,8 @@ export async function connectNano(
     },
     { once: true },
   );
-  await subscribe(await s.getCharacteristic(nano(2)), (b) => {
+  progress("Subscribing RX");
+  await subscribe(await channel(2), (b) => {
     log("RX", b);
     try {
       for (const msg of rx.push(b, true)) pending?.(msg);
@@ -78,7 +140,8 @@ export async function connectNano(
       abort?.(Error("Malformed response"));
     }
   });
-  await subscribe(await s.getCharacteristic(nano(3)), (b) => {
+  progress("Subscribing ASYNC");
+  await subscribe(await channel(3), (b) => {
     log("ASYNC", b);
     try {
       for (const msg of events.push(b, true)) update(status(msg));
@@ -93,11 +156,11 @@ export async function connectNano(
       if (closed) throw Error("Connection lost");
       rx.data = [];
       const packet = frame(cmd, arg === undefined ? [] : integer(arg));
-      let timer: number | undefined;
+
       try {
         const response = new Promise<Uint8Array>((resolve, reject) => {
           abort = reject;
-          timer = window.setTimeout(() => reject(Error("Nano timeout")), 10000);
+
           pending = (b) =>
             b[0] === 0 && b[1] === cmd
               ? resolve(b.slice(2))
@@ -110,13 +173,19 @@ export async function connectNano(
             await tx.writeValueWithResponse(part);
           }
         };
-        return (await Promise.all([response, write()]))[0];
+        return (
+          await timed(
+            "Nano " + Cmd[cmd],
+            Promise.all([response, write()]),
+            10000,
+          )
+        )[0];
       } catch (e) {
         closed = true;
+        log("Nano " + Cmd[cmd] + " failed: " + String(e), new Uint8Array());
         device.gatt?.disconnect();
         throw e;
       } finally {
-        clearTimeout(timer);
         pending = abort = undefined;
       }
     });

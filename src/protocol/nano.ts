@@ -69,11 +69,18 @@ export function sensor(bytes: Uint8Array) {
   const scaled = raw / [10, 10, 1, 1, 100, 100, 1, 1][unit];
   if (!Number.isFinite(scaled) || (type === 0 && (unit === 2 || unit === 3)))
     throw Error("Unexpected sensor unit");
-  return { type, reading: [1, 5, 7].includes(unit) ? celsius(scaled) : scaled };
+  return {
+    type,
+    unit,
+    reading: [1, 5, 7].includes(unit) ? celsius(scaled) : scaled,
+  };
 }
 export const sensors = (bytes: Uint8Array) => fields(bytes).list(1).map(sensor);
 export function status(bytes: Uint8Array) {
   const f = fields(bytes[0] === 0 ? bytes.slice(2) : bytes);
+  // The AN400 can send SYSTEM_ALERT_VECTOR as two bare varints.
+  if (bytes[0] === 0 && bytes[1] === 27 && !f.list(2).length)
+    return { water: undefined, alerts: f.num(2), previous: f.num(1) };
   const a = fields(f.list(2)[0]);
   return {
     water: sensor(f.list(1)[0]).reading,

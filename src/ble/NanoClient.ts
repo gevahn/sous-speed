@@ -3,9 +3,13 @@ import type { Request } from "./link";
 export class NanoClient {
   unit: number | null = null;
   revision = 0;
+  bathScale: "F" | "C" | undefined;
+  needsScale = false;
   constructor(readonly ask: Request) {}
   invalidate() {
     this.unit = null;
+    this.bathScale = undefined;
+    this.needsScale = false;
     this.revision++;
   }
   async units() {
@@ -36,13 +40,28 @@ export class NanoClient {
   async readings() {
     const list = sensors(await this.ask(Cmd.Sensors));
     const find = (type: number) => list.find((s) => s.type === type)?.reading;
-    const water = find(0);
-    if (water === undefined || water < -10 || water > 110)
-      throw Error("Check bath reading");
-    return { water, fault: !!(find(5) || find(6)), motor: find(7) };
+    const bath = list.find((s) => s.type === 0);
+    if (!bath) throw Error("Missing water sensor");
+    // Some Nano readings appear to use display units despite a 0.01 C tag.
+    // Never change the interpretation of the other sensors or the setpoint.
+    const ambiguous = bath.unit === 4 && this.unit === 1;
+    this.needsScale = ambiguous && !this.bathScale;
+    const water =
+      ambiguous &&
+      (this.bathScale === "F" || (!this.bathScale && bath.reading >= 32))
+        ? celsius(bath.reading)
+        : bath.reading;
+    if (water < -10 || water > 110) throw Error("Check bath reading");
+    return {
+      water,
+      rawDegrees: ambiguous ? bath.reading : undefined,
+      fault: !!(find(5) || find(6)),
+      motor: find(7),
+    };
   }
   async set(c: number) {
     if (this.unit === null) throw Error("Unknown units");
+    if (this.needsScale) throw Error("Verify the bath display first");
     const raw = Math.floor((this.unit ? fahrenheit(c) : c) * 10 + 1e-7);
     if (!(raw >= (this.unit ? 320 : 0) && raw <= (this.unit ? 1970 : 920)))
       throw Error("Out of range");

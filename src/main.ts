@@ -213,20 +213,55 @@ async function fault(c: Supervisor) {
   warn("Cooker fault. Stop requested.");
   await stopping;
 }
+function progress(p: boolean, msg: string) {
+  const name = p ? "Probe" : "Nano";
+  show(p ? "pProgress" : "nProgress", msg ? name + " · " + msg : "");
+  if (msg) log(name + " " + msg);
+}
+el("diagLink").onclick = () => {
+  const panel = pre.closest("details")!;
+  panel.open = true;
+  panel.scrollIntoView({ block: "start" });
+};
 async function poll() {
   const c = control;
   if (!c || reading || busy || stopping || restoring) return;
   reading = true;
+  let step = "units";
   try {
     const n = c.nano;
     await n.units();
+    step = "sensors";
     const r = await n.readings();
     if (c !== control) return;
     if (r.fault) {
       void fault(c);
       return;
     }
-    await n.units();
+    // Sensor samples carry their own unit. Keep them visible if setpoint readback fails.
+    water = r.water;
+    bathAt = Date.now();
+    field("scaleCard").hidden = !n.needsScale;
+    field("scaleReset").hidden = r.rawDegrees === undefined || n.needsScale;
+    if (n.needsScale && r.rawDegrees !== undefined) {
+      ready = false;
+      badge(false, "Verify");
+      const raw = r.rawDegrees;
+      field("scaleC").hidden = raw > 100;
+      field("scaleF").hidden = raw < 32 || raw > 212;
+      show("scaleF", raw.toFixed(1) + "°F");
+      show("scaleC", fahrenheit(raw).toFixed(1) + "°F");
+    }
+    log(
+      "Nano water " +
+        r.water.toFixed(2) +
+        " C" +
+        (n.needsScale ? " (unconfirmed)" : "") +
+        " motor " +
+        (r.motor ?? "unknown"),
+    );
+    render();
+    step = "setpoint";
     const t = await n.target();
     if (c !== control || busy || stopping) return;
     if (actual !== undefined && Math.abs(t - actual) > 0.04) {
@@ -237,20 +272,26 @@ async function poll() {
       );
     }
     actual = t;
-    water = r.water;
-    bathAt = Date.now();
+
     motor = r.motor;
     if (r.motor !== undefined) {
       if (!r.motor && since && job?.auto) pauseFlow("Motor stopped", false);
       running(r.motor > 0);
     }
+    if (n.needsScale) {
+      progress(false, "Confirm the water reading above.");
+      return;
+    }
     ready = true;
     badge(false, "Online");
+    progress(false, "");
     if (recover && !busy) void restoreTarget();
   } catch (e) {
     if (c === control) {
       ready = false;
+      actual = undefined;
       badge(false, "Check");
+      progress(false, step + " · " + String(e));
       show("info", String(e));
       if (job?.auto) pauseFlow(String(e), true);
       else if (since) warn(String(e));
@@ -264,16 +305,22 @@ async function connect(
   isProbe: boolean,
   known?: BluetoothDevice,
   delay = 1000,
+  confirmedScale?: NanoClient["bathScale"],
 ) {
   const id = isProbe ? "probe" : "nano";
   input(id).disabled = true;
   badge(isProbe, "Pairing");
+  progress(isProbe, known ? "Reconnecting" : "Select device");
   let d = known,
     disconnected = false;
+  const stage = (s: string) => {
+    if (!disconnected) progress(isProbe, s);
+  };
   function lost() {
     if (disconnected) return;
     guide.interrupt("Disconnected.");
     if (!isProbe) {
+      clearScale();
       bench?.abort();
       motor = undefined;
     }
@@ -282,6 +329,7 @@ async function connect(
       connected = false;
       core = undefined;
     } else {
+      if (control) confirmedScale = control.nano.bathScale;
       if (job) pauseFlow("Connection lost", false);
       control?.cancel();
       control = undefined;
@@ -292,9 +340,11 @@ async function connect(
     }
     input(id).disabled = true;
     badge(isProbe, "Retrying");
+    progress(isProbe, "Disconnected · retrying");
     render();
     setTimeout(
-      () => void connect(isProbe, d, Math.min(30000, delay * 2)),
+      () =>
+        void connect(isProbe, d, Math.min(30000, delay * 2), confirmedScale),
       delay,
     );
   }
@@ -309,40 +359,56 @@ async function connect(
     d?.addEventListener("gattserverdisconnected", lost, { once: true });
     if (isProbe) {
       if (d)
-        await connectProbe(d, (b) => {
-          if (!disconnected) sample(b);
-        });
+        await connectProbe(
+          d,
+          (b) => {
+            if (!disconnected) sample(b);
+          },
+          stage,
+        );
       else sample(sim.sample());
       if (disconnected) return;
       connected = true;
+      progress(true, "");
     } else {
       const ask = d
-        ? await connectNano(d, log, (s) => {
-            if (disconnected || !control) return;
-            if (s.alerts & 496) {
-              alerts = "Fault " + s.alerts;
-              void fault(control);
-              return;
-            }
-            if (s.alerts & 2048 && !(s.previous & 2048)) {
-              control.cancel();
-              control.nano.invalidate();
-              if (job?.auto) pauseFlow("Unit change", true);
-              ready = false;
-              render();
-            }
-            if (s.alerts & 2 && !(s.previous & 2)) running(true);
-            if (s.alerts & 8192 && job?.auto) pauseFlow("Timer expired", true);
-            if (s.alerts & 8192)
-              show("info", "Timer expired. Check cooker status.");
-          })
+        ? await connectNano(
+            d,
+            log,
+            (s) => {
+              if (disconnected || !control) return;
+
+              if (s.alerts & 496) {
+                alerts = "Fault " + s.alerts;
+                void fault(control);
+                return;
+              }
+              if (s.alerts & 2048 && !(s.previous & 2048)) {
+                control.cancel();
+                control.nano.invalidate();
+                if (job?.auto) pauseFlow("Unit change", true);
+                ready = false;
+                render();
+              }
+              if (s.alerts & 2 && !(s.previous & 2)) running(true);
+              if (s.alerts & 8192 && job?.auto)
+                pauseFlow("Timer expired", true);
+              if (s.alerts & 8192)
+                show("info", "Timer expired. Check cooker status.");
+            },
+            stage,
+          )
         : sim.ask;
       if (disconnected) return;
-      control = new Supervisor(new NanoClient(ask));
+      stage("Reading units and bath");
+      const nano = new NanoClient(ask);
+      if (known && recover) nano.bathScale = confirmedScale;
+      control = new Supervisor(nano);
       await poll();
     }
     if (disconnected) return;
     if (mock && !isProbe) field("loss").onclick = lost;
+    log((isProbe ? "Probe" : "Nano") + " link established");
     show(id, "Disconnect");
     plot(f, water, core, actual);
     input(id).disabled = false;
@@ -376,11 +442,48 @@ async function connect(
     d?.removeEventListener("gattserverdisconnected", lost);
     d?.gatt?.disconnect();
     if (known) lost();
-    else if (!disconnected) resetButton(isProbe);
+    else if (!disconnected) {
+      disconnected = true;
+      resetButton(isProbe);
+    }
+    progress(
+      isProbe,
+      String(e) + (known ? " · retrying" : " · tap Connect to retry"),
+    );
     show("info", String(e));
   }
 }
+function clearScale() {
+  field("scaleCard").hidden = true;
+  field("scaleReset").hidden = true;
+}
+for (const option of ["F", "C"] as const)
+  field("scale" + option).onclick = () => {
+    const c = control;
+    if (
+      !c ||
+      !c.nano.needsScale ||
+      water === undefined ||
+      Date.now() - bathAt > 10000
+    )
+      return;
+    c.nano.bathScale = option;
+    ready = false;
+    clearScale();
+    log("Water sensor scale confirmed " + option);
+    void poll();
+  };
+field("scaleReset").onclick = () => {
+  if (!control || busy || job || stopping || restoring || recover) return;
+  control.nano.bathScale = undefined;
+  control.nano.needsScale = true;
+  ready = false;
+  clearScale();
+  render();
+  void poll();
+};
 function resetButton(p: boolean) {
+  if (!p) clearScale();
   const id = p ? "probe" : "nano";
   badge(p, "Offline");
   input(id).disabled = false;
@@ -1338,11 +1441,11 @@ setInterval(() => {
     sim.advance();
     if (connected) sample(sim.sample());
   }
-  if (connected && last && Date.now() - last > 10000) {
+  if (connected && (!last || Date.now() - last > 10000)) {
     core = undefined;
     badge(true, "Stale");
   }
-  if (ready && Date.now() - bathAt > 15000) {
+  if ((ready || water !== undefined) && Date.now() - bathAt > 15000) {
     ready = false;
     water = undefined;
     badge(false, "Stale");

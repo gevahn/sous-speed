@@ -27,6 +27,21 @@
         <a id="mode"></a>
       </section>
       <p id="note"></p>
+      <article id="scaleCard" hidden>
+        <strong>Match the Nano display</strong>
+        <p>
+          Compare the current water temperature on the cooker, not its target.
+          Which reading matches? Heating controls stay locked until you confirm.
+        </p>
+        <button id="scaleF"></button> <button id="scaleC"></button>
+        <p>
+          If neither matches, leave them unselected and use the cooker controls.
+        </p>
+      </article>
+      <div class="bleHelp">
+        <button id="diagLink">Bluetooth diagnostics ↓</button
+        ><span id="nProgress"></span><span id="pProgress"></span>
+      </div>
       <div class="grid">
         <article>
           <div class="row">
@@ -91,7 +106,8 @@
             </select>
           </div>
           <div class="legend">
-            <i></i>Bath<i class="blue"></i>Core<span></span>Setpoint <b class="planned">Plan</b>
+            <i></i>Bath<i class="blue"></i>Core<span></span>Setpoint
+            <b class="planned">Plan</b>
           </div>
           <canvas></canvas>
           <div id="empty">Connect a device to see live readings</div>
@@ -100,12 +116,16 @@
       <p id="info" role="status"></p>
       <details>
         <summary>Bluetooth diagnostics</summary>
+        <p>
+          Connection stages and raw Bluetooth packets · stored in this tab only.
+        </p>
         <label
           ><input type="checkbox" id="all" /> Show all devices when
           connecting</label
         >
         <p id="stats"></p>
-        <button id="copy">Copy frames</button
+        <button id="scaleReset" hidden>Recheck bath units</button
+        ><button id="copy">Copy frames</button
         ><button id="save">Save log</button>
         <pre></pre>
       </details>

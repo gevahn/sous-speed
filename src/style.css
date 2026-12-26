@@ -623,3 +623,38 @@ textarea {
   max-height: 135px;
   overflow: auto;
 }
+.bleHelp {
+  display: flex;
+  gap: 6px 14px;
+  align-items: center;
+  flex-wrap: wrap;
+  margin: -8px 0 16px;
+  font-size: 13px;
+  color: #8b331d;
+  overflow-wrap: anywhere;
+}
+#diagLink {
+  background: none;
+  color: #31544b;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  font-weight: 600;
+  padding: 6px 0;
+  border: 0;
+  font-size: 13px;
+}
+.bleHelp span:empty {
+  display: none;
+}
+#scaleCard {
+  margin-bottom: 20px;
+  border-color: #dfa779;
+  padding: 18px;
+}
+#scaleCard p {
+  margin: 10px 0;
+}
+#scaleCard button {
+  background: #273831;
+  color: white;
+}

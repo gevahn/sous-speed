@@ -1,0 +1,103 @@
+import { test, expect } from "@playwright/test";
+import { frame, integer, Cmd } from "../src/protocol/nano";
+test("physical transport shows a candidate water reading but locks writes until matched", async ({
+  page,
+}) => {
+  const water = [...integer(13230), 16, 4, 24, 0];
+  const replies = {
+    7: [...frame(Cmd.Units, integer(1))],
+    5: [...frame(Cmd.Sensors, [10, water.length, ...water])],
+    4: [...frame(Cmd.Target, integer(1400))],
+  };
+  await page.addInitScript((data: Record<number, number[]>) => {
+    const rx = Object.assign(new EventTarget(), {
+      value: new DataView(new ArrayBuffer(0)),
+      startNotifications: async () => {},
+    });
+    const tx = {
+      writeValueWithResponse: async (bytes: Uint8Array) => {
+        const payload = data[bytes[2]];
+        if (!payload) throw Error("Unexpected command");
+        rx.value = new DataView(Uint8Array.from(payload).buffer);
+        rx.dispatchEvent(new Event("characteristicvaluechanged"));
+      },
+    };
+    const service = {
+      getCharacteristic: async (id: string) =>
+        id.startsWith("0e140001")
+          ? tx
+          : id.startsWith("0e140002")
+            ? rx
+            : Object.assign(new EventTarget(), {
+                startNotifications: async () => {},
+              }),
+    };
+    const device = Object.assign(new EventTarget(), {
+      id: "test",
+      gatt: {
+        connect: async () => ({ getPrimaryService: async () => service }),
+      },
+    });
+    Object.defineProperty(navigator, "bluetooth", {
+      value: { requestDevice: async () => device },
+    });
+  }, replies);
+  await page.goto("/");
+  await page.click("#nano");
+  await expect(page.locator("#water")).toHaveText("132.3°F");
+  await expect(page.locator("#read")).toHaveText("140.0°F");
+  await expect(page.locator("#apply")).toBeDisabled();
+  await page.click("#scaleF");
+  await expect(page.locator("#ns")).toHaveText("Online");
+  await expect(page.locator("#apply")).toBeEnabled();
+  await page.click("#diagLink");
+  await expect(page.locator("pre")).toContainText(
+    "Water sensor scale confirmed",
+  );
+});
+for (const mode of ["read", "notification", "stall"])
+  test("probe after device selection: " + mode, async ({ page }) => {
+    await page.clock.install();
+    await page.addInitScript((mode) => {
+      const view = new DataView(new ArrayBuffer(30));
+      view.setUint16(8, 800, true);
+      const ch = Object.assign(new EventTarget(), {
+        properties: { read: true },
+        value: view,
+        startNotifications: async () => {},
+        readValue: async () => {
+          if (mode === "read") return view;
+          if (mode === "notification")
+            setTimeout(
+              () => ch.dispatchEvent(new Event("characteristicvaluechanged")),
+              10,
+            );
+          return new Promise(() => {});
+        },
+      });
+      const device = Object.assign(new EventTarget(), {
+        id: "test",
+        gatt: {
+          connect: async () => ({
+            getPrimaryService: async () => ({
+              getCharacteristic: async () => ch,
+            }),
+          }),
+          disconnect: () => {},
+        },
+      });
+      Object.defineProperty(navigator, "bluetooth", {
+        value: { requestDevice: async () => device },
+      });
+    }, mode);
+    await page.goto("/");
+    await page.click("#probe");
+    if (mode === "stall") {
+      await page.clock.runFor(16000);
+      await expect(page.locator("#pProgress")).toContainText("timed out");
+      await expect(page.locator("#probe")).toBeEnabled();
+    } else {
+      await expect(page.locator("#ps")).toHaveText("Online");
+      await expect(page.locator("#core")).toHaveText("68.0°F");
+    }
+  });
