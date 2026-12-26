@@ -1,0 +1,29 @@
+export function temperatures(bytes: Uint8Array) {
+  if (bytes.length !== 13) throw Error("Expected 13 bytes");
+  let n = 0n;
+  for (let i = 12; i >= 0; i--) n = (n << 8n) | BigInt(bytes[i]);
+  return Array.from(
+    { length: 8 },
+    (_, i) => Number((n >> BigInt(13 * i)) & 8191n) / 20 - 20,
+  );
+}
+export function probe(b: Uint8Array) {
+  if (b.length < 30) throw Error("Short probe status");
+  const view = new DataView(b.buffer, b.byteOffset),
+    t = temperatures(b.slice(8, 21));
+  const index = (b[22] >> 1) & 7,
+    core = index > 5 ? 0 : index;
+  return {
+    oldest: view.getUint32(0, true),
+    newest: view.getUint32(4, true),
+    t,
+    core,
+    surface: 3 + ((b[22] >> 4) & 3),
+    ambient: 4 + (b[22] >> 6),
+    mode: b[21] & 3,
+    color: (b[21] >> 2) & 7,
+    id: b[21] >> 5,
+    low: !!(b[22] & 1),
+    prediction: b[23] & 15,
+  };
+}

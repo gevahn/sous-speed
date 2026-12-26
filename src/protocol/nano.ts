@@ -1,0 +1,83 @@
+import { encode } from "./cobs";
+export enum Cmd {
+  Set = 3,
+  Target = 4,
+  Sensors = 5,
+  Units = 7,
+  Start = 10,
+  Stop = 11,
+  Timer = 16,
+  Minutes = 18,
+  Firmware = 26,
+}
+export function integer(n: number) {
+  if (!Number.isInteger(n) || n < 0 || n > 2147483647)
+    throw Error("Invalid value");
+  const bytes = [8];
+  while (n >= 128) {
+    bytes.push((n & 127) | 128);
+    n >>>= 7;
+  }
+  return [...bytes, n];
+}
+export function frame(type: number, payload: number[] = []) {
+  return Uint8Array.of(...encode(Uint8Array.of(0, type, ...payload)), 0);
+}
+function fields(bytes: Uint8Array) {
+  let i = 0;
+  function read() {
+    let v = 0n;
+    for (let shift = 0n; shift <= 63n; shift += 7n) {
+      if (i >= bytes.length) break;
+      const b = bytes[i++];
+      v |= BigInt(b & 127) << shift;
+      if (b < 128) return Number(BigInt.asIntN(32, v));
+    }
+    throw Error("Invalid varint");
+  }
+  const nums = new Map<number, number>(),
+    blocks = new Map<number, Uint8Array[]>();
+  while (i < bytes.length) {
+    const key = read(),
+      tag = key >>> 3;
+    if (!tag) throw Error("Invalid tag");
+    if ((key & 7) === 0) nums.set(tag, read());
+    else if ((key & 7) === 2) {
+      const n = read();
+      if (n < 0 || i + n > bytes.length) throw Error("Invalid length");
+      blocks.set(tag, [...(blocks.get(tag) ?? []), bytes.slice(i, i + n)]);
+      i += n;
+    } else throw Error("Unsupported wire type");
+  }
+  return {
+    num(tag: number) {
+      const n = nums.get(tag);
+      if (n === undefined) throw Error("Missing field");
+      return n;
+    },
+    list: (tag: number) => blocks.get(tag) ?? [],
+  };
+}
+export const value = (bytes: Uint8Array) => fields(bytes).num(1);
+export const celsius = (f: number) => (f - 32) / 1.8;
+export const fahrenheit = (c: number) => c * 1.8 + 32;
+export function sensor(bytes: Uint8Array) {
+  const f = fields(bytes),
+    raw = f.num(1),
+    unit = f.num(2),
+    type = f.num(3);
+  const scaled = raw / [10, 10, 1, 1, 100, 100, 1, 1][unit];
+  if (!Number.isFinite(scaled) || (type === 0 && (unit === 2 || unit === 3)))
+    throw Error("Unexpected sensor unit");
+  return { type, reading: [1, 5, 7].includes(unit) ? celsius(scaled) : scaled };
+}
+export const sensors = (bytes: Uint8Array) => fields(bytes).list(1).map(sensor);
+export function status(bytes: Uint8Array) {
+  const f = fields(bytes[0] === 0 ? bytes.slice(2) : bytes);
+  const a = fields(f.list(2)[0]);
+  return {
+    water: sensor(f.list(1)[0]).reading,
+    alerts: a.num(2),
+    previous: a.num(1),
+  };
+}

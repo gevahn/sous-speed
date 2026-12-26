@@ -1,0 +1,22 @@
+{
+  "name": "anoveperdictive",
+  "version": "1.0.0",
+  "scripts": {
+    "test": "vitest run src",
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build && node offline.mjs"
+  },
+  "keywords": [],
+  "author": "",
+  "description": "",
+  "devDependencies": {
+    "@playwright/test": "^1.66.1",
+    "@types/node": "^22.20.8",
+    "@types/web-bluetooth": "^0.0.22",
+    "prettier": "^3.10.3",
+    "typescript": "^5.9.3",
+    "vite": "^6.4.6",
+    "vitest": "^3.2.7"
+  },
+  "type": "module"
+}

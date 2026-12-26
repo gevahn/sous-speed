@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'"
+    />
+    <link rel="manifest" href="./app.webmanifest" />
+    <title>Sous Speed · Manual control</title>
+    <link rel="icon" href="./mark.svg" />
+    <link rel="stylesheet" href="./src/style.css" />
+  </head>
+  <body>
+    <header>
+      <nav>
+        <img src="./mark.svg" width="36" alt="" />Sous Speed
+        <div class="switch">
+          <button id="f">°F</button><button id="c">°C</button>
+        </div>
+      </nav>
+    </header>
+    <main>
+      <section>
+        <h1>Manual control</h1>
+        <a id="mode"></a>
+      </section>
+      <p id="note"></p>
+      <div class="grid">
+        <article>
+          <div class="row">
+            <i></i>Water bath <small id="ns">Offline</small>
+          </div>
+          <h2 id="water">—</h2>
+          <p>Anova Nano <span id="unit"></span></p>
+          <img src="./nano.svg" alt="" /><button id="nano">
+            Connect cooker
+          </button>
+        </article>
+        <article>
+          <div class="row">
+            <i class="blue"></i>Core <small id="ps">Offline</small>
+          </div>
+          <h2 id="core">—</h2>
+          <p>Combustion <span id="sensor"></span></p>
+          <img src="./probe.svg" alt="" /><button id="probe">
+            Connect probe
+          </button>
+        </article>
+        <article class="control">
+          <div class="row">Cooker controls <small id="state">Idle</small></div>
+          <label for="target"
+            >Target temperature <span id="degrees"></span
+          ></label>
+          <div class="step">
+            <button id="minus" aria-label="Decrease">−</button
+            ><input id="target" type="number" step="0.1" /><button
+              id="plus"
+              aria-label="Increase"
+            >
+              +
+            </button>
+          </div>
+          <div class="meta">Nano setpoint <b id="read">—</b></div>
+          <div class="meta">Run time <b id="time">00:00:00</b></div>
+          <button id="apply">Apply setpoint</button>
+          <button id="start">▶　Start cooker</button>
+          <button id="stop">■　Stop</button>
+          <details>
+            <summary>Cooker timer</summary>
+            <label for="minutes">Minutes</label
+            ><input
+              type="number"
+              id="minutes"
+              min="1"
+              max="90"
+              value="5"
+            /><button id="timer">Set timer</button
+            ><button id="check">Read timer</button>
+            <p id="remaining"></p>
+          </details>
+        </article>
+        <article class="chart">
+          <div class="row">
+            Temperature history
+            <select id="range" aria-label="Chart range">
+              <option value="10">10 min</option>
+              <option value="30">30 min</option>
+              <option value="60">60 min</option>
+            </select>
+          </div>
+          <div class="legend">
+            <i></i>Bath<i class="blue"></i>Core<span></span>Setpoint
+          </div>
+          <canvas></canvas>
+          <div id="empty">Connect a device to see live readings</div>
+        </article>
+      </div>
+      <p id="info" role="status"></p>
+      <details>
+        <summary>Bluetooth diagnostics</summary>
+        <label
+          ><input type="checkbox" id="all" /> Show all devices when
+          connecting</label
+        >
+        <p id="stats"></p>
+        <button id="copy">Copy frames</button
+        ><button id="save">Save log</button>
+        <pre></pre>
+      </details>
+      <footer>
+        Plain water tests only · Stay nearby and keep this screen open. The Nano
+        may keep heating if the connection drops.
+      </footer>
+    </main>
+    <dialog>
+      <h3>Check the cooker</h3>
+      <p id="alarm"></p>
+      <button id="halt">Stop cooker</button
+      ><button id="dismiss">Dismiss</button>
+    </dialog>
+    <script type="module" src="./src/main.ts"></script>
+  </body>
+</html>
