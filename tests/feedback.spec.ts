@@ -224,6 +224,12 @@ test("lock a core channel through reconnect, Hold and target-only resume", async
   await page.click("#c");
   await expect(page.locator("#coldSpot")).toContainText("°C");
   await expect(page.locator("#mapLock")).toContainText("°C");
+  const handle = await page.locator("#probeMap rect").boundingBox();
+  const t7 = await page.locator("#dot6 .spot").boundingBox();
+  const t8 = await page.locator("#dot7 .spot").boundingBox();
+  expect(t7!.x + t7!.width).toBeLessThan(handle!.x);
+  expect(t8!.x).toBeGreaterThan(handle!.x);
+  expect(t8!.x + t8!.width).toBeLessThan(handle!.x + handle!.width);
   await page
     .locator("#instruments")
     .screenshot({ path: "test-results/map.png" });

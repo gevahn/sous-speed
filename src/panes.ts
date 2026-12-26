@@ -94,7 +94,7 @@ export function panes(mock: boolean) {
   const field = (id: string) => document.getElementById(id) as HTMLInputElement;
   field("probeDots").innerHTML = Array.from(
     { length: 8 },
-    (_, i) => `<g id="dot${i}" transform="translate(${31 + 38 * i} 37)">
+    (_, i) => `<g id="dot${i}" transform="translate(${i === 7 ? 298 : 24 + 33 * i} 37)">
     <text y="-22" text-anchor="middle">T${i + 1}</text>
     <path d="M0 -18V-10" stroke="#b3b6ae"/>
     <circle class="lockRing" r="10"/><circle class="spot" r="5.5"/>
