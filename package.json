@@ -7,6 +7,8 @@
     "build": "tsc --noEmit && vite build && node offline.mjs",
     "sweep": "tsx sweep.ts",
     "replay": "tsx replay.ts",
+    "fit-bath": "tsx fit-bath.ts",
+    "measured": "tsx measured.ts",
     "benchmark": "tsx steak.ts",
     "faults": "tsx steak.ts --faults",
     "stress": "tsx sweep.ts --stress"

@@ -1,3 +1,5 @@
+import { lossWatts, type FanBath } from "./fanBath";
+import { fahrenheit, celsius } from "../temperature";
 import { session, update } from "../control/feedback";
 import { cap, type Phase } from "../control/Planner";
 export type Scenario = {
@@ -10,6 +12,8 @@ export type Scenario = {
   variant: number;
 };
 export type Options = {
+  tuning?: { capMinutes: number; rampFraction: number };
+  fanBath?: FanBath;
   target?: number;
   gap?: number;
   mode?: number;
@@ -38,6 +42,13 @@ export function simulate(
   method: "constant" | "baseline" | "planner",
   opts: Options = {},
 ) {
+  const fan = opts.fanBath;
+  if (
+    fan &&
+    (litres !== fan.litres ||
+      Math.abs(fahrenheit(opts.target ?? 55) - 130) > 1e-6)
+  )
+    throw Error("Measured bath expects a 10 L session targeting 130°F");
   const half = inch * 0.0127,
     n = Math.round(half / 0.0015),
     dx = half / n;
@@ -54,8 +65,11 @@ export function simulate(
   const cfg = {
     target,
     steak: opts.steak,
+    simulationTuning: opts.tuning,
     boost,
-    cooling: (loss * (1 + 0.04 * (target - 60)) * 108) / 4184 / litres,
+    cooling:
+      fan?.controllerRate ??
+      (loss * (1 + 0.04 * (target - 60)) * 108) / 4184 / litres,
   };
   let set = method === "constant" ? target : cap(cfg),
     bath = round(set),
@@ -121,7 +135,12 @@ export function simulate(
         cfg,
         {
           time: t,
-          bath: opts.steak ? Math.round(bath * 10) / 10 : bath,
+          bath:
+            fan && opts.unit === "F"
+              ? celsius(Math.round(fahrenheit(bath) * 10) / 10)
+              : opts.steak
+                ? Math.round(bath * 10) / 10
+                : bath,
           t: readings,
         },
         phase,
@@ -153,13 +172,16 @@ export function simulate(
     b[n] = a[n] + (2 * alpha * ((a[n - 1] - a[n]) / dx + flux / 0.45)) / dx;
     [a, b] = [b, a];
     const drain =
-      (opts.lossScale ?? 1) * loss * Math.max(0, 1 + 0.04 * (bath - 60)) +
+      (opts.lossScale ?? 1) *
+        (fan
+          ? lossWatts(fan, fahrenheit(bath))
+          : loss * Math.max(0, 1 + 0.04 * (bath - 60))) +
       flux * 0.04 * load;
     const power =
       mode === 1 && cut >= 0 && t - cut < 8
         ? 0
         : Math.min(
-            750,
+            fan?.effectiveWatts ?? 750,
             Math.max(
               0,
               drain +

@@ -57,10 +57,11 @@ export function plotSession(
   target: HTMLCanvasElement,
   rows: Point[],
   f: boolean,
+  gap = 7500,
 ) {
   const start = rows[0][0],
     span = Math.max(1000, rows[rows.length - 1][0] - start);
-  draw(target, rows, f, start + span, span, 0, true);
+  draw(target, rows, f, start + span, span, 0, true, gap);
 }
 
 function draw(
@@ -71,6 +72,7 @@ function draw(
   span: number,
   future: number,
   history = false,
+  gap = 7500,
 ) {
   const ctx = canvas.getContext("2d")!;
   const minutes = span / 60000;
@@ -135,7 +137,7 @@ function draw(
       }
       const x = w - 4 - ((now + future - p[0]) / (span + future)) * (w - 42),
         y = 10 + (1 - (unit(v) - min) / (4 * step)) * (h - 38);
-      if (p[0] - last > (j === 3 ? 45000 : 7500)) ctx.moveTo(x, y);
+      if (p[0] - last > (j === 3 ? 45000 : gap)) ctx.moveTo(x, y);
       else ctx.lineTo(x, y);
       if (p === rows.at(-1)) ctx.fillRect(x - 2, y - 2, 4, 4);
       last = p[0];

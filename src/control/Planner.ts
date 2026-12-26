@@ -4,7 +4,11 @@ export type Phase = "Preheat" | "Boost" | "Ride down" | "Hold";
 export const cap = (cfg: Setup) =>
   limit(
     cfg.target,
-    Math.min(cfg.boost, cfg.cooling * 15, cfg.steak ? 12 : Infinity),
+    Math.min(
+      cfg.boost,
+      cfg.cooling * (cfg.simulationTuning?.capMinutes ?? 15),
+      cfg.steak ? 12 : Infinity,
+    ),
   );
 export const evenLimit = (cfg: Setup) =>
   cfg.target + (1 + (cfg.boost - 8) * 0.5) / 1.8;
@@ -62,7 +66,9 @@ export function plan(
   previousRamp = 0,
 ) {
   const maxRate =
-    (Math.max(0.001, cfg.cooling) * (cfg.steak ? 0.7 : 0.8)) / 108;
+    (Math.max(0.001, cfg.cooling) *
+      (cfg.simulationTuning?.rampFraction ?? (cfg.steak ? 0.7 : 0.8))) /
+    108;
   const lag = fit.bath - prior > 1 / 1.8;
   const ramp = Math.min(maxRate, previousRamp || maxRate) * (lag ? 0.75 : 1);
   const rate = Math.max(ramp, maxRate * 0.4);

@@ -1,0 +1,76 @@
+group,strategy,angle,offset,seed,alpha,lossScale,watts,capF,descentMin,holdMin,at129Min,at130Min,peakF,quarterInchPeakF,warning,goal
+reference,constant,30,1,0,1.3e-7,1,862.27,130.000,,0.000,103.867,,129.998,129.999,,false
+reference,current,30,1,0,1.3e-7,1,862.27,138.400,44.167,65.500,58.467,63.883,130.331,131.187,Center estimate uncertain. Check the probe angle.,false
+replicate,current,25,0.75,1,1.3e-7,1,862.27,138.400,44.167,65.500,58.467,63.883,130.331,131.187,Center estimate uncertain. Check the probe angle.,false
+replicate,current,25,0.75,2,1.3e-7,1,862.27,138.400,44.167,65.500,58.467,63.883,130.331,131.187,Center estimate uncertain. Check the probe angle.,false
+replicate,current,25,0.75,3,1.3e-7,1,862.27,138.400,44.167,65.000,58.467,63.883,130.331,131.187,Center estimate uncertain. Check the probe angle.,false
+replicate,current,25,1,1,1.3e-7,1,862.27,138.400,44.167,65.500,58.467,63.883,130.331,131.187,Center estimate uncertain. Check the probe angle.,false
+replicate,current,25,1,2,1.3e-7,1,862.27,138.400,44.167,65.500,58.467,63.883,130.331,131.187,Center estimate uncertain. Check the probe angle.,false
+replicate,current,25,1,3,1.3e-7,1,862.27,138.400,44.167,65.500,58.467,63.883,130.331,131.187,Center estimate uncertain. Check the probe angle.,false
+replicate,current,25,1.25,1,1.3e-7,1,862.27,138.400,44.167,65.500,58.467,63.883,130.331,131.187,Center estimate uncertain. Check the probe angle.,false
+replicate,current,25,1.25,2,1.3e-7,1,862.27,138.400,44.167,65.500,58.467,63.883,130.331,131.187,Center estimate uncertain. Check the probe angle.,false
+replicate,current,25,1.25,3,1.3e-7,1,862.27,138.400,44.167,65.500,58.467,63.883,130.331,131.187,Center estimate uncertain. Check the probe angle.,false
+replicate,current,30,0.75,1,1.3e-7,1,862.27,138.400,44.167,65.500,58.467,63.883,130.331,131.187,Center estimate uncertain. Check the probe angle.,false
+replicate,current,30,0.75,2,1.3e-7,1,862.27,138.400,44.167,65.500,58.467,63.883,130.331,131.187,Center estimate uncertain. Check the probe angle.,false
+replicate,current,30,0.75,3,1.3e-7,1,862.27,138.400,44.167,65.000,58.467,63.883,130.331,131.187,Center estimate uncertain. Check the probe angle.,false
+replicate,current,30,1,1,1.3e-7,1,862.27,138.400,44.167,65.500,58.467,63.883,130.331,131.187,Center estimate uncertain. Check the probe angle.,false
+replicate,current,30,1,2,1.3e-7,1,862.27,138.400,44.167,65.500,58.467,63.883,130.331,131.187,Center estimate uncertain. Check the probe angle.,false
+replicate,current,30,1,3,1.3e-7,1,862.27,138.400,44.167,65.500,58.467,63.883,130.331,131.187,Center estimate uncertain. Check the probe angle.,false
+replicate,current,30,1.25,1,1.3e-7,1,862.27,138.400,44.167,65.500,58.467,63.883,130.331,131.187,Center estimate uncertain. Check the probe angle.,false
+replicate,current,30,1.25,2,1.3e-7,1,862.27,138.400,44.167,65.500,58.467,63.883,130.331,131.187,Center estimate uncertain. Check the probe angle.,false
+replicate,current,30,1.25,3,1.3e-7,1,862.27,138.400,44.167,65.000,58.467,63.883,130.331,131.187,Center estimate uncertain. Check the probe angle.,false
+replicate,current,35,0.75,1,1.3e-7,1,862.27,138.400,44.167,65.500,58.467,63.883,130.331,131.187,Center estimate uncertain. Check the probe angle.,false
+replicate,current,35,0.75,2,1.3e-7,1,862.27,138.400,44.167,65.000,58.467,63.883,130.331,131.187,Center estimate uncertain. Check the probe angle.,false
+replicate,current,35,0.75,3,1.3e-7,1,862.27,138.400,44.167,65.000,58.467,63.883,130.331,131.187,Center estimate uncertain. Check the probe angle.,false
+replicate,current,35,1,1,1.3e-7,1,862.27,138.400,44.167,65.500,58.467,63.883,130.331,131.187,Center estimate uncertain. Check the probe angle.,false
+replicate,current,35,1,2,1.3e-7,1,862.27,138.400,44.167,65.500,58.467,63.883,130.331,131.187,Center estimate uncertain. Check the probe angle.,false
+replicate,current,35,1,3,1.3e-7,1,862.27,138.400,44.167,65.000,58.467,63.883,130.331,131.187,Center estimate uncertain. Check the probe angle.,false
+replicate,current,35,1.25,1,1.3e-7,1,862.27,138.400,44.167,65.500,58.467,63.883,130.331,131.187,Center estimate uncertain. Check the probe angle.,false
+replicate,current,35,1.25,2,1.3e-7,1,862.27,138.400,44.167,65.000,58.467,63.883,130.331,131.187,Center estimate uncertain. Check the probe angle.,false
+replicate,current,35,1.25,3,1.3e-7,1,862.27,138.400,44.167,65.000,58.467,63.883,130.331,131.187,Center estimate uncertain. Check the probe angle.,false
+diffusivity,current,30,1,0,1.1e-7,1,862.27,138.400,54.167,75.500,68.583,74.750,130.300,131.302,,false
+diffusivity,current,30,1,0,1.2e-7,1,862.27,138.400,48.167,69.500,63.417,70.067,130.193,131.105,,false
+diffusivity,current,30,1,0,1.4e-7,1,862.27,138.400,40.167,61.500,54.533,59.717,130.331,131.127,Center estimate uncertain. Check the probe angle.,false
+diffusivity,current,30,1,0,1.5e-7,1,862.27,138.400,1.167,22.500,88.250,,130.000,130.000,,false
+power,current,30,1,0,1.3e-7,1,750,138.400,44.167,65.500,58.467,63.883,130.331,131.187,Center estimate uncertain. Check the probe angle.,false
+cooling,current,30,1,0,1.3e-7,0.5,862.27,138.400,44.167,61.667,58.250,62.833,130.712,131.397,Bath is lagging the ramp. Check the fan and add ice gradually.,false
+cooling,current,30,1,0,1.3e-7,0.75,862.27,138.400,44.167,65.500,58.433,63.783,130.348,131.202,Center estimate uncertain. Check the probe angle.,false
+cooling,current,30,1,0,1.3e-7,0.9,862.27,138.400,44.167,65.500,58.467,63.850,130.336,131.192,Center estimate uncertain. Check the probe angle.,false
+cooling,current,30,1,0,1.3e-7,1.1,862.27,138.400,44.167,65.500,58.483,63.917,130.326,131.182,Center estimate uncertain. Check the probe angle.,false
+reference,candidate,30,1,0,1.3e-7,1,862.27,141.800,36.000,59.000,53.550,58.283,130.368,131.464,,true
+replicate,candidate,25,0.75,1,1.3e-7,1,862.27,141.800,36.000,59.000,53.550,58.283,130.368,131.464,,true
+replicate,candidate,25,0.75,2,1.3e-7,1,862.27,141.800,36.000,59.000,53.550,58.283,130.368,131.464,,true
+replicate,candidate,25,0.75,3,1.3e-7,1,862.27,141.800,35.500,58.500,53.950,59.483,130.218,131.300,,true
+replicate,candidate,25,1,1,1.3e-7,1,862.27,141.800,36.000,59.000,53.550,58.283,130.368,131.464,,true
+replicate,candidate,25,1,2,1.3e-7,1,862.27,141.800,36.000,59.000,53.550,58.283,130.368,131.464,,true
+replicate,candidate,25,1,3,1.3e-7,1,862.27,141.800,36.000,59.000,53.550,58.283,130.368,131.464,,true
+replicate,candidate,25,1.25,1,1.3e-7,1,862.27,141.800,36.000,59.000,53.550,58.283,130.368,131.464,,true
+replicate,candidate,25,1.25,2,1.3e-7,1,862.27,141.800,36.000,59.000,53.550,58.283,130.368,131.464,,true
+replicate,candidate,25,1.25,3,1.3e-7,1,862.27,141.800,35.500,58.500,53.950,59.483,130.218,131.300,,true
+replicate,candidate,30,0.75,1,1.3e-7,1,862.27,141.800,36.000,59.000,53.550,58.283,130.368,131.464,,true
+replicate,candidate,30,0.75,2,1.3e-7,1,862.27,141.800,36.000,59.000,53.550,58.283,130.368,131.464,,true
+replicate,candidate,30,0.75,3,1.3e-7,1,862.27,141.800,35.500,58.500,53.950,59.483,130.218,131.300,,true
+replicate,candidate,30,1,1,1.3e-7,1,862.27,141.800,36.000,59.000,53.550,58.283,130.368,131.464,,true
+replicate,candidate,30,1,2,1.3e-7,1,862.27,141.800,36.000,59.000,53.550,58.283,130.368,131.464,,true
+replicate,candidate,30,1,3,1.3e-7,1,862.27,141.800,36.000,59.000,53.550,58.283,130.368,131.464,,true
+replicate,candidate,30,1.25,1,1.3e-7,1,862.27,141.800,36.000,59.000,53.550,58.283,130.368,131.464,,true
+replicate,candidate,30,1.25,2,1.3e-7,1,862.27,141.800,36.000,59.000,53.550,58.283,130.368,131.464,,true
+replicate,candidate,30,1.25,3,1.3e-7,1,862.27,141.800,35.500,58.500,53.950,59.483,130.218,131.300,,true
+replicate,candidate,35,0.75,1,1.3e-7,1,862.27,141.800,36.000,59.000,53.550,58.283,130.368,131.464,,true
+replicate,candidate,35,0.75,2,1.3e-7,1,862.27,141.800,36.000,59.000,53.550,58.283,130.368,131.464,,true
+replicate,candidate,35,0.75,3,1.3e-7,1,862.27,141.800,35.500,58.500,53.950,59.483,130.218,131.300,,true
+replicate,candidate,35,1,1,1.3e-7,1,862.27,141.800,36.000,59.000,53.550,58.283,130.368,131.464,,true
+replicate,candidate,35,1,2,1.3e-7,1,862.27,141.800,36.000,59.000,53.550,58.283,130.368,131.464,,true
+replicate,candidate,35,1,3,1.3e-7,1,862.27,141.800,36.000,59.000,53.550,58.283,130.368,131.464,,true
+replicate,candidate,35,1.25,1,1.3e-7,1,862.27,141.800,36.000,59.000,53.550,58.283,130.368,131.464,,true
+replicate,candidate,35,1.25,2,1.3e-7,1,862.27,141.800,36.000,59.000,53.550,58.283,130.368,131.464,,true
+replicate,candidate,35,1.25,3,1.3e-7,1,862.27,141.800,35.500,58.500,53.950,59.483,130.218,131.300,,true
+diffusivity,candidate,30,1,0,1.1e-7,1,862.27,141.800,44.500,67.500,62.783,68.650,130.256,131.536,,false
+diffusivity,candidate,30,1,0,1.2e-7,1,862.27,141.800,39.500,62.500,58.100,64.067,130.201,131.369,,false
+diffusivity,candidate,30,1,0,1.4e-7,1,862.27,141.800,32.500,55.500,50.033,54.550,130.373,131.392,,true
+diffusivity,candidate,30,1,0,1.5e-7,1,862.27,141.800,1.000,24.000,87.183,,130.000,130.000,,false
+power,candidate,30,1,0,1.3e-7,1,750,141.800,36.000,59.000,53.550,58.283,130.368,131.464,,true
+cooling,candidate,30,1,0,1.3e-7,0.5,862.27,141.800,36.000,45.667,52.700,55.867,131.592,132.302,Bath is lagging the ramp. Check the fan and add ice gradually.,false
+cooling,candidate,30,1,0,1.3e-7,0.75,862.27,141.800,36.000,59.000,53.500,58.050,130.460,131.497,,true
+cooling,candidate,30,1,0,1.3e-7,0.9,862.27,141.800,36.000,59.000,53.533,58.233,130.378,131.471,,true
+cooling,candidate,30,1,0,1.3e-7,1.1,862.27,141.800,36.000,59.000,53.567,58.317,130.362,131.459,,true

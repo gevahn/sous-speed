@@ -23,6 +23,7 @@ export type Setup = {
   cooling: number;
   steak?: boolean;
   calibration?: boolean;
+  simulationTuning?: { capMinutes: number; rampFraction: number };
   cut?: string;
   diffusivity?: number;
 };

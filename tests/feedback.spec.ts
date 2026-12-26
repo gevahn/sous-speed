@@ -150,9 +150,9 @@ test("steak preset selects the planner setup and requires a matching live calibr
   await expect(page.locator("#target")).toHaveValue("130.0");
   await expect(page.locator("#thickness")).toHaveValue("1.5");
   await expect(page.locator("#litres")).toHaveValue("10");
-  await expect(page.locator("#limits")).toContainText("141.3°F");
+  await expect(page.locator("#limits")).toContainText("138.5°F");
   await page.click("#begin");
-  await expect(page.locator("#suggest")).toHaveText("141.3°F");
+  await expect(page.locator("#suggest")).toHaveText("138.5°F");
   await expect(page.locator("#state")).toHaveText("Idle");
   await page.click("#finish");
   await page.goto("/");

@@ -53,7 +53,7 @@ test("fan preset keeps its tuned limits when changing speed", async ({
   await page.locator("#boost").press("Home");
   await expect(page.locator("#bathCap")).toHaveText("138.0°F");
   await page.locator("#boost").press("End");
-  await expect(page.locator("#bathCap")).toHaveText("141.3°F");
+  await expect(page.locator("#bathCap")).toHaveText("138.5°F");
   await expect(page.locator("#centerTarget")).toHaveText("130.0°F");
   await page.selectOption("#protein", "Chicken");
   await expect(page.locator("#preset")).toHaveValue("standard");

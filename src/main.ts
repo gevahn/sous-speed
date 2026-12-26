@@ -11,6 +11,7 @@ import { Override, Supervisor } from "./control/Supervisor";
 import { probe } from "./protocol/probe";
 import { Cmd, nanoFaults, value } from "./protocol/nano";
 import { celsius, fahrenheit, temperature } from "./temperature";
+import { fanBath } from "./sim/fanBath";
 import { simulator } from "./sim/devices";
 import { curve, coolingAt } from "./control/cooling";
 import {
@@ -42,6 +43,7 @@ const version = build ? `v${build}` : "dev";
 show("version", version);
 const mock = new URLSearchParams(location.search).get("mock") === "1";
 const ui = panes(mock);
+let redrawComparison: (() => void) | undefined;
 const field = ui.field;
 const lines: string[] = [`Sous Speed ${version}`],
   pre = document.querySelector("pre")!;
@@ -676,6 +678,7 @@ for (const id of ["f", "c"])
     scale = temperature(f ? "F" : "C");
     ui.save("displayUnit", scale.unit);
     ui.setScale(scale);
+    redrawComparison?.();
     edit();
     render();
     plot(f);
@@ -931,7 +934,7 @@ function config(): Setup {
     diffusivity: food.current().alpha,
     cooling:
       mock && steakProfile()
-        ? (375 * (1 + 0.04 * (celsius(130) - 60)) * 108) / 41840
+        ? fanBath.controllerRate
         : coolingAt(ui.pots[name], fahrenheit(target)),
   };
 }
@@ -1071,7 +1074,7 @@ function renderFlow() {
   if (steak)
     show(
       "steakInfo",
-      `${scale.format(celsius(40))} start · ${scale.format(celsius(130))} target · 10 L open tub with fan. Shadow and automatic use the tuned planner. Select a matching calibration. The 59 min model estimate applies at the original +${scale.difference(12 / 1.8)} setting and ${scale.rate(0.75)} cooling at ${scale.format(celsius(130))}. ` +
+      `${scale.format(celsius(40))} start · ${scale.format(celsius(130))} target · 10 L open tub with fan. Shadow and automatic use the tuned planner. Select a matching calibration. The 10 L simulation reached target in 64 min with a late estimator warning at +${scale.difference(12 / 1.8)} and ${scale.rate(fanBath.controllerRate)} cooling near target. ` +
         (mock ? "Demo readings are accelerated." : ""),
     );
 
@@ -1780,6 +1783,16 @@ resetButton(true);
 resetButton(false);
 edit();
 if (mock) {
+  if (new URLSearchParams(location.search).get("fan") === "1") {
+    void import("./sim/comparison").then(({ comparison }) => {
+      redrawComparison = comparison(() => scale);
+    });
+  } else {
+    const link = document.createElement("a");
+    link.href = "?mock=1&fan=1";
+    link.textContent = "Compare steak simulations →";
+    el("note").after(link);
+  }
   void connect(false);
   void connect(true);
 }
