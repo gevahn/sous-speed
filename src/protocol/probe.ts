@@ -1,3 +1,4 @@
+import { coldest } from "../control/core";
 export function temperatures(bytes: Uint8Array) {
   if (bytes.length !== 13) throw Error("Expected 13 bytes");
   let n = 0n;
@@ -12,7 +13,10 @@ export function probe(b: Uint8Array) {
   const view = new DataView(b.buffer, b.byteOffset),
     t = temperatures(b.slice(8, 21));
   const index = (b[22] >> 1) & 7,
-    core = index > 5 ? 0 : index;
+    surface = 3 + ((b[22] >> 4) & 3),
+    ambient = 4 + (b[22] >> 6),
+    meatCount = Math.min(surface, ambient, 6),
+    core = coldest(t, meatCount);
   let bits = 0n;
   for (let i = 29; i >= 23; i--) bits = bits * 256n + BigInt(b[i]);
   const read = (pos: number, width: number) =>
@@ -28,8 +32,10 @@ export function probe(b: Uint8Array) {
     newest: view.getUint32(4, true),
     t,
     core,
-    surface: 3 + ((b[22] >> 4) & 3),
-    ambient: 4 + (b[22] >> 6),
+    reportedCore: index,
+    meatCount,
+    surface,
+    ambient,
     mode: b[21] & 3,
     color: (b[21] >> 2) & 7,
     id: b[21] >> 5,

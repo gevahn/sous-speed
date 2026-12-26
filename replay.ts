@@ -1,5 +1,10 @@
 import { readFileSync } from "node:fs";
-import { estimate, type Reading } from "./src/control/Estimator";
+import { coldest, CoreTracker } from "./src/control/core";
+import {
+  estimate,
+  sampleInterval,
+  type Reading,
+} from "./src/control/Estimator";
 if (!process.argv[2]) throw Error("Provide a Sous Speed session CSV path");
 const [header, ...lines] = readFileSync(process.argv[2], "utf8")
   .trim()
@@ -7,7 +12,11 @@ const [header, ...lines] = readFileSync(process.argv[2], "utf8")
 const cols = header.split(",");
 const history: Reading[] = [];
 let origin = 0;
-console.log("second,centerC,tauS,rmseC,uncertaintyC,good,quarterInchC");
+let prior: ReturnType<typeof estimate> | undefined;
+const tracker = new CoreTracker();
+console.log(
+  "second,centerC,tauS,rmseC,uncertaintyC,good,quarterInchC,coreSensor,source,probeStatus",
+);
 for (const line of lines) {
   const cells = line.split(",");
   const get = (name: string) => cells[cols.indexOf(name)];
@@ -17,18 +26,45 @@ for (const line of lines) {
   if (!Number.isFinite(now) || !t.every((x) => x && Number.isFinite(+x)))
     continue;
   if (!origin) origin = now;
-  if (history.length && now - origin - history.at(-1)!.time < 30) continue;
-  history.push({ time: now - origin, bath: +get("bath"), t: t.map(Number) });
+  const values = t.map(Number),
+    meatCount = Number(get("meatCount") || 6),
+    core = coldest(values, meatCount);
+  if (
+    !tracker.read(
+      values[core],
+      Number(get("probeMode") || 0),
+      Number(get("predictionState") || 1),
+      now * 1000,
+    )
+  )
+    continue;
+  if (tracker.reacquired) history.length = 0;
+  if (
+    history.length &&
+    now - origin - history.at(-1)!.time < sampleInterval(prior, history) &&
+    get("state") !== "Paused"
+  )
+    continue;
+  history.push({
+    time: now - origin,
+    bath: +get("bath"),
+    t: values,
+    meatCount,
+  });
   const fit = estimate(history);
+  prior = fit;
   console.log(
     [
       now - origin,
       fit.center,
-      fit.tau,
+      fit.good ? fit.tau : "",
       fit.rmse,
       fit.uncertainty,
       fit.good,
-      fit.depth(6.35),
+      fit.good ? fit.depth(6.35) : "",
+      core + 1,
+      fit.source,
+      tracker.reason,
     ].join(","),
   );
 }

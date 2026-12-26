@@ -1,0 +1,132 @@
+import { it, expect } from "vitest";
+import { coldest, CoreTracker } from "./core";
+import { probe } from "../protocol/probe";
+import { estimate, type Reading } from "./Estimator";
+import { session, update } from "./feedback";
+import { guard } from "./Controller";
+
+it("chooses the coldest interior channel even when the firmware and exterior are colder candidates", () => {
+  const frame = new Uint8Array(30);
+  let packed = 0n;
+  for (const v of [45, 41, 39, 40, 32, 34, 18, 15].reverse())
+    packed = (packed << 13n) + BigInt((20 + v) * 20);
+  for (let i = 8; i <= 20; i++) {
+    frame[i] = Number(packed & 255n);
+    packed >>= 8n;
+  }
+  frame[22] = (3 << 4) | (3 << 6);
+  expect(probe(frame)).toMatchObject({
+    reportedCore: 0,
+    core: 4,
+    meatCount: 6,
+  });
+  frame[22] = 1 << 4;
+  expect(probe(frame).core).toBe(2);
+  expect(coldest([NaN, 120, 46, 40], 3)).toBe(2);
+  expect(coldest([NaN, 120])).toBe(-1);
+});
+it("requires a stable new baseline after a jump and never extends freshness on a rejected reading", () => {
+  const c = new CoreTracker();
+  expect(c.read(42, 0, 2, 0)).toBe(true);
+  expect(c.read(45, 0, 2, 5000)).toBe(false);
+  expect(c.read(46, 0, 2, 10000)).toBe(false);
+  expect(c.at).toBe(0);
+  expect(c.read(46.2, 0, 2, 15000)).toBe(true);
+  expect(c.reacquired).toBe(true);
+  expect(c.value).toBe(46.2);
+  for (let t = 20; t <= 45; t += 5)
+    expect(c.read(50, t % 2, 0, t * 1000)).toBe(false);
+  expect(guard((45000 - c.at) / 1000, 1, false)).toContain("30 seconds");
+});
+it("discards a one-packet spike and cannot confirm unstable readings", () => {
+  const c = new CoreTracker();
+  c.read(35, 0, 2, 0);
+  expect(c.read(56, 0, 2, 5000)).toBe(false);
+  expect(c.read(35.1, 0, 2, 10000)).toBe(true);
+  expect(c.reacquired).toBe(false);
+  for (let i = 1; i <= 6; i++)
+    expect(c.read(i % 2 ? 50 : 56, 0, 2, 10000 + i * 5000)).toBe(false);
+  expect(c.at).toBe(10000);
+});
+it("does not declare lag before a confirmed descent and a subsequent bath sample", () => {
+  const s = session(),
+    cfg = { target: 54, boost: 10, cooling: 0.56 };
+  const run = (time: number, set: number, readback: number, bathTime = time) =>
+    update(
+      s,
+      cfg,
+      {
+        time,
+        bath: 60,
+        t: [40, 39, 38, 37, 36, 35, 59, 60],
+        readback,
+        bathTime,
+      },
+      "Ride down",
+      set,
+      35,
+      undefined,
+      "planner",
+    );
+  expect(run(0, 59, 60).issue).toBe("");
+  expect(run(35, 59, 60).issue).toBe("");
+  expect(run(45, 58.8, 59).issue).toBe("");
+  expect(run(55, 58.8, 58.8).issue).toBe("");
+  expect(run(65, 58.8, 58.8, 56).issue).toBe("");
+  expect(run(75, 58.8, 58.8).issue).toContain("lagging");
+});
+it("gathers a warm fit before the first descent decision without issuing a false lag alarm", () => {
+  const s = session(),
+    cfg = { target: 54, boost: 10, cooling: 0.56 };
+  for (const time of [0, 10, 20, 30]) {
+    const cold = 60 - 28 * Math.exp(-time / 330);
+    const r = update(
+      s,
+      cfg,
+      { time, bath: 60, readback: 60, t: [52, 46, 42, 40, 39, cold, 58, 59] },
+      "Boost",
+      59,
+      cold,
+      undefined,
+      "planner",
+    );
+    expect(r.issue).toBe("");
+  }
+  expect(s.fit?.source).toBe("warm");
+  expect(s.fit?.good).toBe(true);
+  expect(s.fit?.tau).toBeCloseTo(330, 0);
+});
+it("fits a nonuniform first frame from core history and rejects a cooling excursion", () => {
+  const history: Reading[] = [];
+  for (let time = 0; time <= 180; time += 30) {
+    const cold = 60 - 28 * Math.exp(-time / 330);
+    history.push({
+      time,
+      bath: 60,
+      meatCount: 6,
+      t: [
+        (60 + cold) / 2,
+        cold + 4,
+        cold + 3,
+        cold + 2,
+        cold + 1,
+        cold,
+        25,
+        20,
+      ],
+    });
+  }
+  expect(estimate(history.slice(0, 2)).good).toBe(false);
+  const fit = estimate(history);
+  expect(fit.source).toBe("warm");
+  expect(fit.good).toBe(true);
+  expect(fit.tau).toBeCloseTo(330, 0);
+  expect(fit.rmse).toBeLessThan(0.01);
+  expect(fit.center).toBe(history[6].t[5]);
+  expect(
+    estimate([
+      ...history,
+      { ...history[6], time: 210, t: [28, 36, 37, 38, 39, 40, 24, 20] },
+    ]).good,
+  ).toBe(false);
+});

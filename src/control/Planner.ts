@@ -64,12 +64,13 @@ export function plan(
   phase: Phase,
   prior: number,
   previousRamp = 0,
+  lagReference: number | undefined = prior,
 ) {
   const maxRate =
     (Math.max(0.001, cfg.cooling) *
       (cfg.simulationTuning?.rampFraction ?? (cfg.steak ? 0.7 : 0.8))) /
     108;
-  const lag = fit.bath - prior > 1 / 1.8;
+  const lag = fit.bath - lagReference > 1 / 1.8;
   const ramp = Math.min(maxRate, previousRamp || maxRate) * (lag ? 0.75 : 1);
   const rate = Math.max(ramp, maxRate * 0.4);
   let low = 0,

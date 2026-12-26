@@ -12,7 +12,7 @@ For an agent that already built from revision 1. Protocol sections 4 and 5 are u
 
 - **New cooling approach:** the rig cools constantly and the heater works against it, so the bath can be steered both ways.
 - **New controller:** an Estimator and a Planner replace the proportional taper, which is now only a baseline for comparison.
-- **Angled probe:** all eight sensors feed a model fit, so thickness is no longer a required input.
+- **Angled probe:** record all eight channels and use interior sensors for the core and model. Thickness is optional.
 - **Speed/evenness slider** replaces the boost setting. The default cap drops from target + 15°F to target + 10°F.
 - **Corrected cooling estimate:** about 0.5°F/min for an open tub, not 1°F/min.
 - **New rules** S11 and S12, a ramp test in M1, and updated assumptions.
@@ -379,7 +379,7 @@ The Supervisor enforces these regardless of what the Planner asks for.
 | S5 | Setpoint written | Read it back. After two mismatches, enter SAFE |
 | S6 | Setpoint changed on the cooker itself | Treat as manual override: pause control and ask |
 | S7 | Water low, water leak, motor stuck or over temperature | Send stop, then alarm |
-| S8 | Implausible reading: core jumps more than 5°F between readings, or probe reports not inserted | Discard it. If it persists for 30 s, apply S2 |
+| S8 | Implausible reading: core jumps more than 5°F between readings, or probe reports not inserted | Reject isolated jumps. Reacquire after three consistent normal inserted samples spanning at least four seconds. Apply S2 after 30 s without valid data |
 | S9 | BOOST lasts longer than a limit (default 90 min) | Set the setpoint to target and alert |
 | S10 | Unit unknown, or changed during a cook | Send no setpoint until the unit is re-read |
 | S11 | Poor model fit, or center estimate too uncertain, for 2 min during BOOST | Stop boosting, set the setpoint to target and tell the user |
@@ -411,7 +411,7 @@ The Supervisor enforces these regardless of what the Planner asks for.
 
 There is also a **debug panel** that shows raw frames in hex and copies them, so the owner can report hardware results easily.
 
-Each log row holds the time, all eight probe temperatures, the probe's core sensor and estimated core, our fitted center and `tau`, fit quality, bath temperature, setpoint sent, setpoint read back, state and alerts. Store logs on the phone only.
+Each log row holds the time, all eight probe temperatures, the selected and reported core sensor, interior channel count, probe mode, prediction state, validity status and estimated core, our fitted center and `tau`, fit quality, bath temperature, setpoint sent, setpoint read back, state and alerts. Store logs on the phone only.
 
 ## 10. Milestones
 
@@ -580,3 +580,11 @@ The broad clean and stress regression tables use the original 55°C scenarios an
 The center target comes from the selected protein, cut and doneness or a manual value. The speed slider separately sets requested bath headroom from 8 to 18°F and a modeled peak allowance from 1 to 6°F at ¼ inch. The tuned fan steak starts at +12°F with its original 12°F upper limit. The app displays the effective cap after the cooling and absolute limits. Changing these controls does not send a command to the Nano. The CSV includes control mode, cut ID, assumed diffusivity and requested boost.
 
 The slab model keeps 0.130 mm²/s for all beef steaks. Boneless chicken breast and thigh start at 0.139 and 0.131 mm²/s, rounded midpoints of the white and dark meat ranges in [Baldwin, Table A.1](https://douglasbaldwin.com/sous-vide.html). These are starting assumptions. Heat transfer, slab geometry and probe placement still need physical validation. Check the coldest point independently. The chicken profiles start at 165°F and 175°F, with a 165°F minimum for guided chicken sessions. See [USDA guidance](https://www.foodsafety.gov/food-safety-charts/safe-minimum-internal-temperatures). The model does not compute a pasteurization hold.
+
+### In-progress cooks and sensor transitions
+
+The live core is the coldest valid T1–T6 channel before the reported surface and ambient indices. Retain the probe’s core index for diagnostics. Those boundaries are estimates of placement. Historical logs without boundary and mode fields replay with T1–T6 assumed available in normal inserted mode. Such replays cannot establish the exact reason a packet was rejected.
+
+A starting spread over 3°C across at least three interior readings more than 1°C below the bath selects a warm-start model. It estimates the dominant thermal time constant from core changes and the integrated bath-to-core temperature difference. The latest interval checks the prediction. Collect samples at 10-second intervals for the first four observations, then approximately every 30 seconds. The warm error describes one-step core predictions. The slab error describes the spatial profile. Effective thickness and depth predictions from the warm model are approximate. Omit unqualified time constants and depth estimates from new logs.
+
+Check lag only against a verified lower setpoint matching the plan. Wait at least ten seconds after first observing that drop and require a bath sample after the write. A manual override still pauses control. On confirmed core reacquisition, discard the old fit. Hold stays at the target. Boost and descent pause and request the final setpoint. Invalid mode and missing insertion never qualify as a new baseline.

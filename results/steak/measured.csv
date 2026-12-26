@@ -33,7 +33,7 @@ diffusivity,current,30,1,0,1.2e-7,1,862.27,138.400,48.167,69.500,63.417,70.067,1
 diffusivity,current,30,1,0,1.4e-7,1,862.27,138.400,40.167,61.500,54.533,59.717,130.331,131.127,Center estimate uncertain. Check the probe angle.,false
 diffusivity,current,30,1,0,1.5e-7,1,862.27,138.400,1.167,22.500,88.250,,130.000,130.000,,false
 power,current,30,1,0,1.3e-7,1,750,138.400,44.167,65.500,58.467,63.883,130.331,131.187,Center estimate uncertain. Check the probe angle.,false
-cooling,current,30,1,0,1.3e-7,0.5,862.27,138.400,44.167,61.667,58.250,62.833,130.712,131.397,Bath is lagging the ramp. Check the fan and add ice gradually.,false
+cooling,current,30,1,0,1.3e-7,0.5,862.27,138.400,44.167,60.333,58.250,62.833,130.712,131.397,Bath is lagging the ramp. Check the fan and add ice gradually.,false
 cooling,current,30,1,0,1.3e-7,0.75,862.27,138.400,44.167,65.500,58.433,63.783,130.348,131.202,Center estimate uncertain. Check the probe angle.,false
 cooling,current,30,1,0,1.3e-7,0.9,862.27,138.400,44.167,65.500,58.467,63.850,130.336,131.192,Center estimate uncertain. Check the probe angle.,false
 cooling,current,30,1,0,1.3e-7,1.1,862.27,138.400,44.167,65.500,58.483,63.917,130.326,131.182,Center estimate uncertain. Check the probe angle.,false

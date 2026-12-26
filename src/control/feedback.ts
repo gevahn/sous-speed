@@ -1,5 +1,5 @@
 import { slope, type Point, type Setup } from "./Controller";
-import { estimate, type Fit, type Reading } from "./Estimator";
+import { estimate, sampleInterval, type Fit, type Reading } from "./Estimator";
 import { cap, plan, qualityIssue, stepDown, type Phase } from "./Planner";
 export function session() {
   return {
@@ -7,6 +7,8 @@ export function session() {
     points: [] as Point[],
     lastStep: 0,
     rate: 0,
+    initial: undefined as number | undefined,
+    loweredAt: undefined as number | undefined,
     fit: undefined as Fit | undefined,
     forecast: undefined as ReturnType<typeof plan> | undefined,
     bad: -1,
@@ -26,17 +28,32 @@ export function update(
   hint?: number,
 ) {
   const t = row.time;
+  state.initial ??= set;
+  // Only compare a post-drop bath sample with a confirmed, matching Nano setpoint.
+  const applied =
+    row.readback !== undefined &&
+    Math.abs(row.readback - set) <= 0.101 &&
+    row.readback < state.initial - 0.101;
+  if (applied) state.loweredAt ??= t;
+  const tracking =
+    applied &&
+    state.loweredAt !== undefined &&
+    (row.bathTime ?? t) - state.loweredAt >= 10;
+  const lagReference = tracking ? row.readback! : Infinity;
   state.points.push([t, core]);
   state.points = state.points.filter((p) => p[0] >= t - 120);
   const history = state.history;
-  if (!history.length || t - history.at(-1)!.time >= 30) {
+  if (
+    !history.length ||
+    t - history.at(-1)!.time >= sampleInterval(state.fit, history)
+  ) {
     history.push(row);
     const fit = estimate(history, hint, cfg.diffusivity);
     state.fit = fit;
     if (!fit.good) state.bad = state.bad < 0 ? t : state.bad;
     else state.bad = -1;
     if (phase !== "Hold") {
-      const p = plan(fit, cfg, phase, set, state.rate);
+      const p = plan(fit, cfg, phase, set, state.rate, lagReference);
       state.rate = p.ramp;
       state.forecast = p;
       if (t >= 30 && method === "planner" && p.ride && phase === "Boost") {
@@ -50,7 +67,7 @@ export function update(
     state.disagree = state.disagree < 0 ? t : state.disagree;
   else state.disagree = -1;
   const issue =
-    phase === "Ride down" && row.bath - set > 1 / 1.8
+    phase === "Ride down" && row.bath - lagReference > 1 / 1.8
       ? "Bath is lagging the ramp. Check the fan and add ice gradually."
       : phase === "Hold"
         ? ""

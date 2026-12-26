@@ -115,7 +115,7 @@ export function simulate(
         );
       });
       if (opts.steak) readings = readings.map((v) => Math.round(v * 20) / 20);
-      core = Math.min(...readings);
+      core = Math.min(...readings.slice(0, 6));
     }
     const prior = set;
     if (method !== "constant" && (t - at >= 30 || t >= 5400)) {
@@ -142,6 +142,7 @@ export function simulate(
                 ? Math.round(bath * 10) / 10
                 : bath,
           t: readings,
+          readback: round(set),
         },
         phase,
         set,

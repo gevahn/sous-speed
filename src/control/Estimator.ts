@@ -1,6 +1,19 @@
+import { coldest } from "./core";
 // Fourier modes of a symmetric slab. The extrapolated boundary is k/h beyond the face.
 export const SENSOR_PITCH_MM: number | null = null;
-export type Reading = { time: number; bath: number; t: number[] };
+export type Reading = {
+  time: number;
+  bath: number;
+  t: number[];
+  meatCount?: number;
+  readback?: number;
+  bathTime?: number;
+};
+export function observedCore(row: Reading) {
+  const i = coldest(row.t, row.meatCount);
+  if (i < 0) throw Error("No usable in-meat temperature");
+  return row.t[i];
+}
 export const alpha = 0.13; // mm²/s
 export const boundary = 1.5;
 export const harmonics = [1, 3, 5, 7, 9, 11];
@@ -15,6 +28,95 @@ export function profile(modes: number[], bath: number, x: number) {
     v += modes[i] * Math.cos((harmonics[i] * Math.PI * x) / 2);
   return v;
 }
+// A cook joined in progress already has warm outer layers. Approximate the
+// remaining deficit with the slowest spatial mode, then integrate the measured
+// bath changes. Fit elapsed heating, not an invented insertion temperature.
+function warmFit(
+  history: Reading[],
+  hint: number | undefined,
+  diffusivity: number,
+) {
+  const rows = history.slice(-13),
+    first = rows[0],
+    last = rows[rows.length - 1];
+  const cores = rows.map(observedCore);
+  const inside = last.t
+    .slice(0, last.meatCount ?? 6)
+    .filter((v) => v >= -20 && v <= 100);
+  const center = cores[cores.length - 1];
+  let tau = tauFor(hint || 38.1, diffusivity);
+  // Regress core change on integrated bath-to-core difference over each interval.
+  // Reserve the most recent interval as an independent check before trusting the fit.
+  let xy = 0,
+    xx = 0;
+  for (let i = 1; i < rows.length - 1; i++) {
+    const a = rows[i - 1],
+      b = rows[i];
+    const x =
+      ((b.time - a.time) * (a.bath + b.bath - cores[i - 1] - cores[i])) / 2;
+    xx += x * x;
+    xy += x * (cores[i] - cores[i - 1]);
+  }
+  const inferred = xy > 0 ? xx / xy : Infinity;
+  const bounded =
+    inferred >= tauFor(10, diffusivity) && inferred <= tauFor(75, diffusivity);
+  if (bounded) tau = inferred;
+  const mm = Math.PI * Math.sqrt(diffusivity * tau) - 2 * boundary;
+  let sum = 0,
+    latestError = 0;
+  for (let i = 1; i < rows.length; i++) {
+    const a = rows[i - 1],
+      b = rows[i],
+      dt = (b.time - a.time) / tau;
+    const gain = dt > 0 ? -Math.expm1(-dt) / dt : 1;
+    const predicted =
+      b.bath +
+      (cores[i - 1] - a.bath) * Math.exp(-dt) +
+      (a.bath - b.bath) * gain;
+    latestError = Math.abs(predicted - cores[i]);
+    sum += latestError ** 2;
+  }
+  const rmse = Math.sqrt(sum / Math.max(1, rows.length - 1));
+  const uncertainty = Math.max(0.2 + rmse * 0.5, latestError, bounded ? 0 : 1);
+  const good =
+    bounded &&
+    rows.length >= 3 &&
+    (last.time - first.time >= 60 ||
+      (rows.length >= 4 && last.time - first.time >= 30)) &&
+    inside.length >= 3 &&
+    center < last.bath &&
+    uncertainty <= 0.5 &&
+    rmse < 0.8;
+  const modes = harmonics.map((_, i) => (i ? 0 : center - last.bath));
+  const depth = (distance: number) =>
+    profile(
+      modes,
+      last.bath,
+      Math.max(0, mm / 2 - distance) / (mm / 2 + boundary),
+    );
+  return {
+    source: "warm" as const,
+    mm,
+    offset: coldest(last.t, last.meatCount),
+    pitch: 0,
+    start: cores[0],
+    modes,
+    bath: last.bath,
+    tau,
+    center,
+    uncertainty,
+    good,
+    rmse,
+    depth,
+    inside: inside.length,
+  };
+}
+export function sampleInterval(
+  fit: { source: string } | undefined,
+  history: Reading[],
+) {
+  return fit?.source === "warm" && history.length < 4 ? 10 : 30;
+}
 export function estimate(
   history: Reading[],
   hint?: number,
@@ -23,11 +125,15 @@ export function estimate(
   const first = history[0],
     last = history[history.length - 1],
     age = last.time - first.time;
-  const cold = (row: Reading) =>
-    Math.min(...row.t.filter((v) => v >= -20 && v <= 100), row.bath);
-  const seed = cold(first),
-    observed = cold(last);
+  const seed = observedCore(first),
+    observed = observedCore(last);
+  const embedded = first.t
+    .slice(0, first.meatCount ?? 6)
+    .filter((v) => v >= -20 && v <= 100 && first.bath - v > 1);
+  if (embedded.length >= 3 && Math.max(...embedded) - seed > 3)
+    return warmFit(history, hint, diffusivity);
   const inside = last.t
+    .slice(0, last.meatCount)
     .map((v, i) => ({ v, i }))
     .filter(({ v }) => v >= -20 && v <= 100 && Math.abs(v - last.bath) > 0.45);
   let error = Infinity,
@@ -170,6 +276,7 @@ export function estimate(
       Math.max(0, mm / 2 - mmFromFace) / (mm / 2 + boundary),
     );
   return {
+    source: "slab" as const,
     mm,
     offset,
     pitch,

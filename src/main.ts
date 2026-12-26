@@ -8,6 +8,7 @@ import {
 } from "./ble/link";
 import { NanoClient } from "./ble/NanoClient";
 import { Override, Supervisor } from "./control/Supervisor";
+import { CoreTracker } from "./control/core";
 import { probe } from "./protocol/probe";
 import { Cmd, nanoFaults, value } from "./protocol/nano";
 import { celsius, fahrenheit, temperature } from "./temperature";
@@ -28,13 +29,7 @@ import { hardware, type BenchKind } from "./hardware";
 import { testCooker } from "./bench";
 import { panes } from "./panes";
 import { foodControls } from "./food";
-import {
-  guard,
-  slope,
-  valid,
-  type Setup,
-  type Point,
-} from "./control/Controller";
+import { guard, slope, type Setup, type Point } from "./control/Controller";
 const el = (id: string) => document.getElementById(id)!;
 const input = (id: string) => el(id) as HTMLInputElement;
 const show = (id: string, t: string) => (el(id).textContent = t);
@@ -181,12 +176,11 @@ function sample(b: Uint8Array) {
       now = Date.now();
     if (last) longest = Math.max(longest, (now - last) / 1000);
     last = now;
-    const plausible = valid(p.t[p.core], accepted, p.mode, p.prediction);
-    observe(p);
-    if (!p.mode && (!job || job.cal || plausible)) core = p.t[p.core];
+    const usable = observe(p, now);
+    if (!p.mode && (!job || job.cal || usable)) core = p.t[p.core];
     show(
       "sensor",
-      p.low ? "Low battery" : p.mode ? "Mode " + p.mode : "· T" + (p.core + 1),
+      !usable ? tracker.reason : p.low ? "Low battery" : "· T" + (p.core + 1),
     );
     badge(true, p.mode ? "Check mode" : "Online");
   } catch {
@@ -389,7 +383,10 @@ async function connect(
   try {
     if (!mock) d ??= await choose(isProbe, input("all").checked);
     if (isProbe && d) {
-      if (probeId !== d.id) lastProbeFrame = undefined;
+      if (probeId !== d.id) {
+        lastProbeFrame = undefined;
+        tracker = new CoreTracker();
+      }
       probeId = d.id;
     }
     if (!isProbe && d) {
@@ -755,9 +752,8 @@ type Job = {
 };
 let job: Job | undefined;
 let recover = ui.get<Setup | null>("pending", null);
-let latest: ReturnType<typeof probe> | undefined,
-  accepted: number | undefined,
-  validAt = 0;
+let latest: ReturnType<typeof probe> | undefined;
+let tracker = new CoreTracker();
 let deviceId = "",
   resumeTarget = ui.get<number | null>("resumeTarget", null);
 let sent: number | undefined,
@@ -770,21 +766,40 @@ function persist(cfg: Setup | null) {
   recover = cfg;
   ui.save("pending", cfg);
 }
-function observe(p: ReturnType<typeof probe>) {
+function observe(p: ReturnType<typeof probe>, now: number) {
   latest = p;
-  const v = p.t[p.core];
-  if (job && !job.cal && Date.now() - validAt >= 30000)
+  if (job && !job.cal && now - tracker.at >= 30000)
     pauseFlow("No valid probe reading for 30 seconds", true);
-  if (valid(v, accepted, p.mode, p.prediction)) {
-    accepted = v;
-    validAt = Date.now();
-  } else if (!job && Date.now() - validAt > 30000) accepted = undefined;
+  const prior = tracker.reason;
+  const usable = tracker.read(p.t[p.core], p.mode, p.prediction, now);
+  if (tracker.reason && tracker.reason !== prior) log(tracker.reason);
+  if (
+    usable &&
+    tracker.reacquired &&
+    job &&
+    !job.cal &&
+    job.stage !== "Preheat"
+  ) {
+    const j = job;
+    j.feedback = session();
+    trackingAt = now;
+    if (j.stage !== "Hold")
+      pauseFlow(
+        "Core shifted. Check placement before resuming at target.",
+        true,
+      );
+    else {
+      j.notice = "Core reacquired. Holding target. Check probe placement.";
+      logRow("Core reacquired");
+    }
+  }
+  return usable;
 }
 function logRow(state: string) {
   const t = latest && Date.now() - last < 10000 ? latest : undefined;
   ui.row([
     ...(t?.t ?? Array(8).fill("")),
-    t ? t.core + 1 : "",
+    t && t.core >= 0 ? t.core + 1 : "",
     water,
     sent,
     actual,
@@ -793,15 +808,22 @@ function logRow(state: string) {
     job?.set,
     t?.estimatedCore,
     job?.feedback.fit?.center,
-    job?.feedback.fit?.tau,
+    job?.feedback.fit?.good ? job.feedback.fit.tau : undefined,
     job?.feedback.fit?.rmse,
     job?.feedback.fit?.uncertainty,
-    job?.feedback.fit?.depth(6.35),
+    job?.feedback.fit?.good ? job.feedback.fit.depth(6.35) : undefined,
     t?.secondsRemaining,
     job?.cfg.cut,
     job?.cfg.diffusivity,
     job?.cfg.boost,
     job?.cal ? "Calibration" : "Automatic",
+    t && t.reportedCore <= 5 ? t.reportedCore + 1 : "",
+    t?.meatCount,
+    t?.mode,
+    t?.prediction,
+    t ? tracker.reason : "No fresh packet",
+    job?.feedback.fit?.source,
+    job?.feedback.fit?.good,
   ]);
   sent = undefined;
   alerts = "";
@@ -1070,8 +1092,10 @@ function renderFlow() {
   const fresh =
     connected &&
     !!latest &&
-    Date.now() - validAt < 10000 &&
-    accepted !== undefined;
+    tracker.usable &&
+    tracker.at === last &&
+    Date.now() - tracker.at < 10000 &&
+    tracker.value !== undefined;
   const configured =
     cfg.target >= 0 &&
     cfg.target <= celsius(180) &&
@@ -1171,7 +1195,9 @@ function renderFlow() {
               Math.round(fit.tau / 60) +
               " min"
             : "Check probe placement") +
-          " · fit error " +
+          (fit.source === "warm"
+            ? " · warm core fit error "
+            : " · profile fit error ") +
           scale.difference(fit.rmse, 2) +
           " · uncertainty ±" +
           scale.difference(fit.uncertainty, 2) +
@@ -1297,6 +1323,7 @@ async function write(j: Job, start = false) {
     );
     if (job !== j || control !== c) return;
     actual = t;
+    j.lastWrite = Date.now();
     if (start) running(true);
     logRow(j.stage);
   } catch (e) {
@@ -1349,7 +1376,15 @@ function begin(cal = "", resume = false) {
     )
   )
     return;
-  if (!cal && (Date.now() - validAt >= 10000 || !connected || !latest)) return;
+  if (
+    !cal &&
+    (!tracker.usable ||
+      tracker.at !== last ||
+      Date.now() - tracker.at >= 10000 ||
+      !connected ||
+      !latest)
+  )
+    return;
   if (window.AudioContext) {
     audio ??= new AudioContext();
     void audio.resume();
@@ -1401,7 +1436,7 @@ function tick() {
     logRow(j.stage);
   }
   const issue = guard(
-    j.cal ? 0 : (now - validAt) / 1000,
+    j.cal ? 0 : (now - tracker.at) / 1000,
     j.stage === "Hold" ? 0 : (now - j.start) / 1000,
     document.hidden,
   );
@@ -1479,22 +1514,22 @@ function tick() {
     now - j.lastStep < 10000 ||
     busy ||
     reading ||
-    accepted === undefined ||
-    now - validAt > 10000
+    !tracker.usable ||
+    tracker.value === undefined ||
+    tracker.at !== last ||
+    now - tracker.at > 10000
   )
     return;
   j.lastStep = now;
 
-  if (
-    !latest ||
-    !valid(latest.t[latest.core], accepted, latest.mode, latest.prediction) ||
-    water === undefined
-  )
-    return;
+  if (!latest || latest.core < 0 || water === undefined) return;
   const row = {
     time: Math.floor((now - trackingAt) / 1000),
     bath: water,
     t: latest.t,
+    meatCount: latest.meatCount,
+    readback: bathAt > j.lastWrite ? actual : undefined,
+    bathTime: (bathAt - trackingAt) / 1000,
   };
   const prediction =
     latest.prediction >= 2 && latest.prediction <= 4
@@ -1506,7 +1541,7 @@ function tick() {
     row,
     j.stage,
     j.set,
-    accepted,
+    tracker.value,
     prediction,
     "planner",
     field("thickness").valueAsNumber * 25.4 || undefined,

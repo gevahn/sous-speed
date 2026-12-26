@@ -110,7 +110,18 @@ for (const mode of [
         reads = 0,
         picks = 0;
       const view = new DataView(new ArrayBuffer(30));
-      view.setUint16(8, 800, true);
+      // Put the simulated cold spot at T2. The firmware reports T1.
+      function setColdSpot(raw: number) {
+        let packed = 0n;
+        for (let i = 7; i >= 0; i--)
+          packed = packed * 8192n + BigInt(i === 1 ? raw : 1000);
+        for (let i = 8; i <= 20; i++) {
+          view.setUint8(i, Number(packed & 255n));
+          packed >>= 8n;
+        }
+        view.setUint8(23, 2);
+      }
+      setColdSpot(800);
       const ch = Object.assign(new EventTarget(), {
         properties: { read: true, notify: true },
         value: view,
@@ -138,7 +149,7 @@ for (const mode of [
           if (mode === "pollTimeout") {
             if (reads === 1 || reads === 3) return view;
             if (reads >= 4) {
-              view.setUint16(8, 820, true);
+              setColdSpot(820);
               return view;
             }
           }
@@ -146,7 +157,7 @@ for (const mode of [
           if (mode === "read") {
             const seq = view.getUint32(4, true) + 1;
             view.setUint32(4, seq, true);
-            view.setUint16(8, seq === 1 ? 800 : 820, true);
+            setColdSpot(seq === 1 ? 800 : 820);
             ch.dispatchEvent(new Event("characteristicvaluechanged"));
             return view;
           }
