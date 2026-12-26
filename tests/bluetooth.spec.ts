@@ -226,6 +226,9 @@ for (const mode of [
       await expect(page.locator("#ps")).toHaveText("Online");
       await page.clock.runFor(11500);
       await expect(page.locator("#ps")).toHaveText("Stale");
+      await expect(page.locator("#pProgress")).toContainText(
+        "last reading repeated",
+      );
       await expect(page.locator("#core")).not.toContainText("68.0");
       await page.clock.runFor(2200);
       await expect(page.locator("#core")).toHaveText("69.8°F");
@@ -412,4 +415,55 @@ test("another tab owning the device prevents GATT access", async ({
     await page.evaluate(() => sessionStorage.getItem("disconnected")),
   ).toBeNull();
   await owner.close();
+});
+
+test("setup retries once and offers the selected probe without a second picker", async ({
+  page,
+}) => {
+  await page.clock.install();
+  await page.addInitScript(() => {
+    let opens = 0,
+      picks = 0;
+    const b = new DataView(new ArrayBuffer(30));
+    b.setUint8(23, 2);
+    const ch = Object.assign(new EventTarget(), {
+      properties: { read: true },
+      readValue: async () => b,
+    });
+    const d = Object.assign(new EventTarget(), {
+      id: "probe",
+      gatt: {
+        disconnect() {},
+        async connect() {
+          if (++opens <= 2)
+            throw new DOMException("Link not available", "NetworkError");
+          return {
+            getPrimaryService: async () => ({
+              getCharacteristic: async () => ch,
+            }),
+          };
+        },
+      },
+    });
+    Object.defineProperty(navigator, "bluetooth", {
+      value: {
+        requestDevice: async () => {
+          if (++picks > 1) throw Error("Unexpected picker");
+          return d;
+        },
+      },
+    });
+  });
+  await page.goto("/");
+  await page.click("#probe");
+  await expect(page.locator("#pProgress")).toContainText(
+    "retrying the same probe",
+  );
+  await page.clock.runFor(2500);
+  await expect(page.locator("#pProgress")).toContainText(
+    "could not open a session",
+  );
+  await page.click("#retryProbe");
+  await expect(page.locator("#ps")).toHaveText("Online");
+  await expect(page.locator("#retryProbe")).toBeHidden();
 });

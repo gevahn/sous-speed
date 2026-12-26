@@ -8,6 +8,7 @@ import {
 } from "./ble/link";
 import { diagnostics } from "./ble/diagnostics";
 import { shareText } from "./share";
+import { probeAdvice, stageLabel } from "./ble/probeHelp";
 import { NanoClient } from "./ble/NanoClient";
 import { Override, Supervisor } from "./control/Supervisor";
 import { CoreTracker, coreIndex, coldest } from "./control/core";
@@ -431,13 +432,20 @@ async function connect(
   badge(isProbe, "Pairing");
   progress(isProbe, known ? "Reconnecting" : "Select device");
   if (isProbe) {
+    field("retryProbe").hidden = true;
     log("Probe connection mode · " + attempt);
     if (!known) input("notifyProbe").checked = false;
   }
   let opened = false;
   let d = known,
     disconnected = false;
+  let probeStep = "",
+    probeReady = false;
   const stage = (s: string) => {
+    if (isProbe && !disconnected && stageLabel(s)) {
+      probeStep = s;
+      bt.stage(stageLabel(s));
+    }
     if (isProbe && !disconnected && s === "Enabling probe notifications")
       bt.attempt("notify");
     if (!disconnected) progress(isProbe, s);
@@ -454,6 +462,7 @@ async function connect(
     }
     disconnected = true;
     if (isProbe) {
+      if (!probeReady) bt.stage("Failed");
       bt.link(false);
       if (job?.hold) pauseFlow("Probe disconnected", false);
       connected = false;
@@ -475,7 +484,22 @@ async function connect(
     }
     input(id).disabled = true;
     badge(isProbe, "Retrying");
-    progress(isProbe, "Disconnected · retrying");
+    progress(
+      isProbe,
+      isProbe
+        ? (probeReady
+            ? "Lost the status stream"
+            : "Disconnected during " + (stageLabel(probeStep) || "setup")) +
+            " · retrying in " +
+            delay / 1000 +
+            " s" +
+            (last
+              ? " · last sample " +
+                Math.floor((Date.now() - last) / 1000) +
+                " s before disconnect"
+              : "")
+        : "Disconnected · retrying",
+    );
     render();
     setTimeout(
       () =>
@@ -540,6 +564,7 @@ async function connect(
     opened = true;
     d?.addEventListener("gattserverdisconnected", lost, { once: true });
     if (isProbe) {
+      let waitingForChange = false;
       if (d) bt.select(d);
       bt.attempt(attempt);
       if (d)
@@ -550,11 +575,16 @@ async function connect(
             if (b.length >= 30) {
               // A new GATT connection can return the previous measurement.
               if (sameProbeSample(lastProbeFrame, b)) {
+                waitingForChange = true;
                 badge(true, "Stale");
                 log(
                   "Probe duplicate after reconnect · waiting for a new measurement",
                 );
                 return;
+              }
+              if (waitingForChange) {
+                waitingForChange = false;
+                progress(true, "");
               }
               lastProbeFrame = b.slice();
             }
@@ -568,8 +598,15 @@ async function connect(
       else sample(sim.sample());
       if (disconnected) return;
       connected = true;
+      probeReady = true;
+      bt.stage("Ready");
       bt.link(true);
-      progress(true, "");
+      progress(
+        true,
+        waitingForChange
+          ? "Connected · last reading repeated. Waiting for a new measurement before using it."
+          : "",
+      );
     } else {
       const ask = d
         ? await connectNano(
@@ -685,6 +722,7 @@ async function connect(
   } catch (e) {
     if (disconnected) return;
     if (isProbe) {
+      bt.stage("Failed");
       if (bt.armed) bt.finish("Selection cancelled");
       else
         bt.attempt(
@@ -716,6 +754,30 @@ async function connect(
       );
       return;
     }
+    // A selected thermometer can fail before Chrome opens the status
+    // channel. Retry a transient setup failure once without another picker.
+    if (
+      isProbe &&
+      opened &&
+      d &&
+      !known &&
+      attempt === "direct" &&
+      ["Connecting", "Finding service", "Finding status"].includes(probeStep) &&
+      (e instanceof BluetoothTimeout ||
+        (e instanceof DOMException && e.name === "NetworkError"))
+    ) {
+      disconnected = true;
+      badge(true, "Retrying");
+      progress(
+        true,
+        stageLabel(probeStep) + " failed · retrying the same probe in 2 s",
+      );
+      setTimeout(
+        () => void connect(true, d, 1000, undefined, "direct", true),
+        2000,
+      );
+      return;
+    }
     const retrying =
       known && opened && !recalled && attempt === "direct" && !readTimeout;
     if (retrying) lost();
@@ -723,14 +785,28 @@ async function connect(
       disconnected = true;
       resetButton(isProbe);
     }
-    progress(
-      isProbe,
-      attempt === "notify"
-        ? "Probe notifications failed · " +
-            String(e) +
-            ". Move the phone close to the probe, close other thermometer apps and tap Connect."
-        : String(e) + (retrying ? " · retrying" : " · tap Connect to retry"),
-    );
+    if (isProbe && opened && d && !retrying) {
+      field("retryProbe").hidden = false;
+      field("retryProbe").onclick = () => {
+        if (!connected && !input("probe").disabled)
+          void connect(true, d, 1000, undefined, "direct", true);
+      };
+      progress(
+        true,
+        (stageLabel(probeStep) || "Setup") +
+          " · " +
+          String(e) +
+          ". " +
+          probeAdvice(probeStep),
+      );
+    } else
+      progress(
+        isProbe,
+        String(e) +
+          (retrying
+            ? " · retrying in " + delay / 1000 + " s"
+            : " · tap Connect to retry"),
+      );
     show("info", String(e));
   }
 }

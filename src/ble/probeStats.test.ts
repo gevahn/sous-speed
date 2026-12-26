@@ -48,3 +48,19 @@ test("identical temperatures are independent of GATT sequence advancement and pa
   expect(s.timeoutsWithAds).toBe(1);
   expect(s.disconnects).toBe(1);
 });
+
+test("diagnostic summary distinguishes setup failure from stalled status reads", () => {
+  const s = new ProbeStats(0, false);
+  s.stage(0, "Open connection");
+  s.stage(100, "Find service");
+  s.stage(600, "Read first temperature");
+  s.broadcast(1200, frame(), -52);
+  s.read(8600, 8000, "timeout");
+  s.stage(8600, "Failed");
+  expect(s.steps).toEqual([
+    "Open connection 0.1 s",
+    "Find service 0.5 s",
+    "Read first temperature 8.0 s failed",
+  ]);
+  expect(s.advice(9000)).toContain("still broadcasting");
+});

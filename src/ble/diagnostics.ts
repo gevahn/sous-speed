@@ -58,6 +58,9 @@ export function diagnostics(
           ? " · T1 " + scale().format(stats.direct.tip)
           : ""),
       info.link,
+      ...(stats.steps.length
+        ? ["Setup · " + stats.steps.slice(-10).join(" → ")]
+        : []),
     ].join("\n");
     return {
       summary,
@@ -95,7 +98,7 @@ export function diagnostics(
       );
       text(id + "Stats", details.join("\n"));
     }
-    text("btHint", active.hint());
+    text("btHint", active.hint() + " " + active.advice(ms));
     text("btMessage", stats.link);
     if (ms - lastSave >= 10000) {
       lastSave = ms;
@@ -261,6 +264,7 @@ export function diagnostics(
   window.addEventListener("pagehide", () => finish("Page closed"));
   return {
     select,
+    stage: (name: string) => active?.stage(elapsed(), name),
     read,
     link,
     attempt,

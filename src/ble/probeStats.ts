@@ -54,6 +54,40 @@ export class ProbeStats {
   downtime = 0;
   fallback = false;
   watching = "Starting scan";
+  steps: string[] = [];
+  private current?: { name: string; at: number };
+  stage(ms: number, name: string) {
+    if (this.current) {
+      const detail = this.current.name + " " + seconds(ms - this.current.at);
+      this.steps.push(detail + (name === "Failed" ? " failed" : ""));
+      this.log(ms, this.steps.at(-1)!);
+    }
+    this.current =
+      name === "Failed" || name === "Ready" ? undefined : { name, at: ms };
+  }
+  advice(ms: number) {
+    if (this.timeoutsWithAds)
+      return "The radio was still broadcasting. Close other thermometer apps and retry the direct connection before moving the probe.";
+    if (this.direct.count && this.direct.mode === "Instant")
+      return "Instant Read only reports T1. Check insertion and wait for Normal mode before cooking.";
+    if (
+      this.direct.count &&
+      this.direct.mode === "Normal" &&
+      !this.advances &&
+      this.repeats >= 3 &&
+      ms >= 15000
+    )
+      return "Reads returned the same sequence. Check for a fresh measurement before relying on these temperatures.";
+    if (this.advances && !this.adv.count)
+      return "Direct measurements are advancing. Missing browser broadcasts alone do not indicate radio failure.";
+    if (this.fallback && !this.direct.count)
+      return "Notifications were attempted. Disconnect and start a new comparison to test direct reads.";
+    if (this.failures || this.disconnects)
+      return "Check the setup steps in the report. Close other thermometer apps and retry the selected probe.";
+    if (this.advances)
+      return "New measurements are arriving. No reconnection needed.";
+    return "";
+  }
   constructor(
     public readonly start: number,
     connected: boolean,
