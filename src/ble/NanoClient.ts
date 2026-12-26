@@ -1,9 +1,14 @@
-import { Cmd, celsius, fahrenheit, sensors, value } from "../protocol/nano";
+import { Cmd, sensors, value } from "../protocol/nano";
+import { temperature, type Unit } from "../temperature";
 import type { Request } from "./link";
 export class NanoClient {
   unit: number | null = null;
   revision = 0;
-  bathScale: "F" | "C" | undefined;
+  bathScale: Unit | undefined;
+  private get scale() {
+    if (this.unit === null) throw Error("Unknown units");
+    return temperature(this.unit === 1 ? "F" : "C");
+  }
   needsScale = false;
   constructor(readonly ask: Request) {}
   invalidate() {
@@ -35,7 +40,7 @@ export class NanoClient {
       n > (this.unit ? 197 : 92)
     )
       throw Error("Unexpected setpoint");
-    return this.unit ? celsius(n) : n;
+    return this.scale.toC(n);
   }
   async readings() {
     const list = sensors(await this.ask(Cmd.Sensors));
@@ -49,7 +54,7 @@ export class NanoClient {
     const water =
       ambiguous &&
       (this.bathScale === "F" || (!this.bathScale && bath.reading >= 32))
-        ? celsius(bath.reading)
+        ? temperature("F").toC(bath.reading)
         : bath.reading;
     if (water < -10 || water > 110) throw Error("Check bath reading");
     return {
@@ -62,7 +67,7 @@ export class NanoClient {
   async set(c: number) {
     if (this.unit === null) throw Error("Unknown units");
     if (this.needsScale) throw Error("Verify the bath display first");
-    const raw = Math.floor((this.unit ? fahrenheit(c) : c) * 10 + 1e-7);
+    const raw = Math.floor(this.scale.fromC(c) * 10 + 1e-7);
     if (!(raw >= (this.unit ? 320 : 0) && raw <= (this.unit ? 1970 : 920)))
       throw Error("Out of range");
     await this.ask(Cmd.Set, raw);

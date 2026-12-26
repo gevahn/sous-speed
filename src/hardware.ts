@@ -1,4 +1,9 @@
-import { fahrenheit } from "./protocol/nano";
+import {
+  benchTarget,
+  benchLower,
+  rampTarget,
+  type Temperature,
+} from "./temperature";
 import type { panes } from "./panes";
 const titles = [
   "Check the Nano display",
@@ -11,23 +16,23 @@ const titles = [
   "Verify both connections",
   "Observe page closure",
 ];
-const descriptions = [
-  "Use plain water only. Close the Anova app and connect both devices. Compare the water temperature and unit below with the physical Nano.",
-  "Confirm the probe’s immersion limits. Place the sensing end in stirred ice water. Use normal mode. The app checks five consecutive readings within 1°C of zero.",
-  "Put the probe in the same stirred, warm water as the Nano. Let both readings settle. Use water above 20°C (68°F).",
+const descriptions = (d: Temperature) => [
+  "Use plain water only. Close the Anova app and connect both devices. Select the unit shown on the Nano using the app’s °F/°C switch, then compare the water readings.",
+  `Confirm the probe’s immersion limits. Place the sensing end in stirred ice water. Use normal mode. The app checks five readings within ${d.difference(1)} of ${d.format(0)}.`,
+  `Put the probe in the same stirred, warm water as the Nano. Let both readings settle. Use water above ${d.format(20)}.`,
   "Seal the probe in a bag at cooking depth within its immersion limits. Keep it there for one minute. A 30-second signal gap interrupts the test.",
-  "Remove the probe from the pot. Leave it connected nearby. With plain water between the fill marks, start from idle. The test runs 35 → 36 → 35°C (95 → 96.8 → 95°F), checks motor and readbacks, then stops.",
-  "Stay at the Nano with plain water. The test starts at 35°C (95°F), sets a one-minute timer and reads its countdown and motor. It requests Stop after observing expiry or timing out.",
-  "Remove lid and sleeve. Start with warm plain water near 35°C (95°F). After settling, the test lowers the setpoint by 0.2°F every 30 seconds for ten minutes, records bath response and stops. Keep this page visible.",
+  `Remove the probe and leave it connected nearby. With plain water between the fill marks, start from idle. The test sets ${d.format(benchTarget)} → ${d.format(benchLower)} → ${d.format(benchTarget)}, checks the motor and readbacks, then requests Stop. It does not wait for the bath to heat.`,
+  `Stay at the Nano with plain water near ${d.format(benchTarget)}. The test sets ${d.format(benchTarget)}, sets a one-minute timer and reads its countdown and motor. It requests Stop after expiry or timeout.`,
+  `Remove lid and sleeve. Start with plain water near ${d.format(benchTarget)}. After settling, the test lowers the setpoint toward ${d.format(rampTarget(20))} in 20 steps, one every 30 seconds, records bath response and requests Stop. Keep this page visible.`,
   "Keep the phone awake, this page visible and both devices nearby. The Nano can stay idle. A disconnect, hidden page or stale signal restarts the uninterrupted interval. ASYNC silence is recorded too.",
-  "Use the cooker controls below to start a supervised plain-water run at 35°C (95°F). Return here and save the current reading. Close the tab, observe the Nano, and stop it at its own controls. Reopen the app and report what happened.",
+  `Set ${d.format(benchTarget)} in the cooker controls below and start with plain water. Hot water can scald. Save the current reading here. Close the tab, stay beside the Nano and stop it at its own controls. Reopen the app and report what happened.`,
 ];
 type Snapshot = {
   ready: boolean;
   connected: boolean;
   water?: number;
   core?: number;
-  unit?: number | null;
+  display: Temperature;
   motor?: number;
   actual?: number;
   at: number;
@@ -46,6 +51,12 @@ type RecordBook = {
   failures?: string[];
 };
 export type BenchKind = "changes" | "timer" | "ramp";
+function samplesRange(d: Temperature, values: number[], absolute: boolean) {
+  const format = absolute ? d.format : d.difference;
+  return (
+    format(Math.min(...values), 2) + " to " + format(Math.max(...values), 2)
+  );
+}
 const clock = (s: number) =>
   Math.floor(s / 60) + ":" + String(Math.floor(s % 60)).padStart(2, "0");
 export function hardware(
@@ -106,7 +117,11 @@ export function hardware(
         label = document.createElement("strong"),
         desc = document.createElement("p");
       label.textContent =
-        (book.results[i] ? "✓ " : String(i + 1) + ". ") + title;
+        (book.results[i]?.detail.startsWith("Manually confirmed")
+          ? "Manual · "
+          : book.results[i]
+            ? "✓ "
+            : String(i + 1) + ". ") + title;
       desc.textContent =
         book.results[i]?.detail ?? (i === index ? "Current step" : "Pending");
       row.append(label, desc);
@@ -117,7 +132,7 @@ export function hardware(
     text("stageTitle", titles[index] ?? "Hardware checks complete");
     text(
       "stageText",
-      (descriptions[index] ??
+      (descriptions(snapshot().display)[index] ??
         "Continue to pot cooldown below. Download your report to keep the test details.") +
         (mock && index < 8
           ? " Demo uses simulated readings, a 6 s depth check and a 30 s connection test."
@@ -234,16 +249,18 @@ export function hardware(
       pass(
         (index === 1 ? "Ice water" : "Probe minus bath") +
           " · 5 consecutive readings · " +
-          Math.min(...samples).toFixed(2) +
-          " to " +
-          Math.max(...samples).toFixed(2) +
-          " °C",
+          samplesRange(s.display, samples, index === 1),
       );
     }
   }
+  let lastUnit = "";
   function refresh() {
     const s = snapshot(),
       now = Date.now();
+    if (lastUnit !== s.display.unit) {
+      lastUnit = s.display.unit;
+      history();
+    }
     monitor(s, now);
     collect(s, now);
     if (
@@ -257,12 +274,9 @@ export function hardware(
     }
     const duration = together ? (now - together) / 1000 : 0;
     const nano =
-      s.water === undefined || !s.ready
-        ? "—"
-        : (s.unit ? fahrenheit(s.water) : s.water).toFixed(1) +
-          (s.unit ? "°F" : "°C");
+      s.water === undefined || !s.ready ? "—" : s.display.format(s.water);
     const probe =
-      s.core === undefined || !s.connected ? "—" : s.core.toFixed(1) + "°C";
+      s.core === undefined || !s.connected ? "—" : s.display.format(s.core);
     text(
       "liveTest",
       "Nano " +
@@ -270,7 +284,7 @@ export function hardware(
         " · Probe " +
         probe +
         (s.ready && s.actual !== undefined
-          ? " · Set " + s.actual.toFixed(1) + "°C"
+          ? " · Set " + s.display.format(s.actual)
           : ""),
     );
     text(
@@ -313,6 +327,13 @@ export function hardware(
     else if (!reason && index === 8 && (!s.running || !s.motor || s.motor < 0))
       reason =
         "Waiting for a running motor reading. Use Start cooker in the controls below.";
+    if (
+      !reason &&
+      index === 8 &&
+      !reopened &&
+      (s.actual === undefined || Math.abs(s.actual - benchTarget) > 0.04)
+    )
+      reason = "Set the cooker to " + s.display.format(benchTarget) + " first.";
     if (index === 7) reason = "Keep both devices connected.";
     const labels = [
       "Display matches · Continue",
@@ -328,6 +349,10 @@ export function hardware(
     text("nextTest", labels[index] ?? "Complete");
     field("nextTest").disabled =
       !!reason || tracking || active || (!!book.closure && !reopened);
+    field("alreadyDone").hidden =
+      index >= titles.length || !!book.closure || tracking || active;
+    field("alreadyDone").disabled =
+      !fresh || !!wrong || s.blocked || s.running || s.motor !== 0;
     field("cancelTest").hidden = !tracking && !active;
     field("restartGuide").disabled =
       !!s.blocked || active || tracking || s.running;
@@ -343,7 +368,9 @@ export function hardware(
             " readings · max gap " +
             gap.toFixed(1) +
             " s"
-          : samples.length + " / 5 consecutive within ±1°C";
+          : samples.length +
+            " / 5 consecutive within ±" +
+            s.display.difference(1);
     text(
       "testStatus",
       active
@@ -364,6 +391,19 @@ export function hardware(
             : "",
       );
   }
+  field("alreadyDone").onclick = () => {
+    const step = index;
+    refresh();
+    const button = field("alreadyDone");
+    if (step !== index || button.hidden || button.disabled) return;
+    const prior = prompt(
+      `Already completed “${titles[step]}” with this same Nano and probe? Enter the observed result to count this step as manually confirmed. Leave blank to cancel. No commands will be sent.`,
+    )?.trim();
+    if (!prior || step !== index) return;
+    book.pair = snapshot().pair;
+    pass("Manually confirmed · " + prior);
+    refresh();
+  };
   field("nextTest").onclick = async () => {
     refresh();
     if (field("nextTest").disabled) return;
@@ -382,12 +422,12 @@ export function hardware(
       if (
         !mock &&
         !confirm(
-          "Start the Nano with plain water at 35°C? " +
+          `Start the Nano with plain water at ${s.display.format(benchTarget)}? Hot water can scald. ` +
             (index === 4
-              ? "This test raises it to 36°C and returns to 35°C."
+              ? `This test lowers the setpoint to ${s.display.format(benchLower)} and returns to ${s.display.format(benchTarget)}.`
               : index === 5
                 ? "This sets a one-minute timer. Allow up to 10 minutes."
-                : "Allow ten minutes plus warm-up. Remove lid and sleeve.") +
+                : `Ramp down to ${s.display.format(rampTarget(20))} over ten minutes after warm-up. Remove lid and sleeve.`) +
             " Stay beside the cooker. Use its controls if the page disconnects.",
         )
       )

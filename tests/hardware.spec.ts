@@ -16,17 +16,23 @@ test("guided hardware run, automatic evidence and closure recovery", async ({
   page,
 }) => {
   await sample(page);
+  await expect(page.locator("#stageText")).toContainText(
+    "140.0°F → 138.2°F → 140.0°F",
+  );
   await page.click("#nextTest");
-  await page.clock.runFor(33000);
+  await page.clock.runFor(12000);
+  await expect(page.locator("#read")).toHaveText("138.2°F");
+  await page.clock.runFor(21000);
   await expect(page.locator("#count")).toHaveText("5 / 9");
   await expect(page.locator("#state")).toHaveText("Idle");
   await page.click("#nextTest");
   await page.clock.runFor(76000);
   await expect(page.locator("#count")).toHaveText("6 / 9");
   await page.click("#nextTest");
-  await page.clock.runFor(635000);
+  await page.clock.runFor(760000);
   await expect(page.locator("#count")).toHaveText("8 / 9");
   await expect(page.locator("#state")).toHaveText("Idle");
+  await page.fill("#target", "140");
   await page.click("#start");
   await page.clock.runFor(2000);
   await page.click("#nextTest");
@@ -53,7 +59,7 @@ test("cancel prevents subsequent heating commands", async ({ page }) => {
   await page.clock.runFor(35000);
   await expect(page.locator("#state")).toHaveText("Idle");
   await expect(page.locator("#count")).toHaveText("4 / 9");
-  await expect(page.locator("#read")).toHaveText("95.0°F");
+  await expect(page.locator("#read")).toHaveText("140.0°F");
 });
 test("live tests cannot proceed from old ticks or mock results", async ({
   page,
@@ -84,7 +90,7 @@ test("hiding during a heating check requests stop and preserves previous steps",
   await page.clock.runFor(30000);
   await expect(page.locator("#state")).toHaveText("Idle");
   await expect(page.locator("#count")).toHaveText("4 / 9");
-  await expect(page.locator("#read")).toHaveText("95.0°F");
+  await expect(page.locator("#read")).toHaveText("140.0°F");
 });
 test("disconnected probe interrupts the sampling window", async ({ page }) => {
   await page.clock.install();
@@ -98,4 +104,30 @@ test("disconnected probe interrupts the sampling window", async ({ page }) => {
   await expect(page.locator("#count")).toHaveText("1 / 9");
   await expect(page.locator("#nextTest")).toBeDisabled();
   await expect(page.locator("#testStatus")).toContainText("again");
+});
+
+test("calibration uses one display scale and records prior observations separately", async ({
+  page,
+}) => {
+  await page.goto("/?mock=1");
+  await page.click("[data-page=cal]");
+  const live = page.locator("#liveTest");
+  await expect(live).toHaveText(/Nano .*°F · Probe .*°F · Set 131.0°F/);
+  await page.click("#c");
+  await expect(live).toHaveText(/Nano .*°C · Probe .*°C · Set 55.0°C/);
+  await page.click("#nextTest");
+  page.once("dialog", (d) => d.dismiss());
+  await page.click("#alreadyDone");
+  await expect(page.locator("#count")).toHaveText("1 / 9");
+  page.once("dialog", (d) => d.accept("Ice bath 0.2°C"));
+  await page.click("#alreadyDone");
+  await page.reload();
+  await page.click("[data-page=cal]");
+  await expect(page.locator("#count")).toHaveText("2 / 9");
+  await expect(live).toHaveText(/Nano .*°C · Probe .*°C · Set 55.0°C/);
+  await page.click(".evidence summary");
+  await expect(page.locator("#historySteps")).toContainText(
+    "Manually confirmed · Ice bath 0.2°C",
+  );
+  await expect(page.locator("#state")).toHaveText("Idle");
 });

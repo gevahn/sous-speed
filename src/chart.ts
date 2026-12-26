@@ -1,4 +1,4 @@
-import { fahrenheit } from "./protocol/nano";
+import { temperature } from "./temperature";
 const canvas = document.querySelector("canvas")!,
   ctx = canvas.getContext("2d")!;
 const range = document.querySelector("select")!;
@@ -23,7 +23,7 @@ export function plot(f: boolean, ...data: (number | undefined)[]) {
   while (points.length && points[0][0] < now - 3600000) points.shift();
   const rows = points.filter((p) => now - p[0] <= span).concat(forecast);
   const future = Math.max(0, (forecast.at(-1)?.[0] ?? now) - now);
-  const unit = (v: number) => (f ? fahrenheit(v) : v);
+  const unit = temperature(f ? "F" : "C").fromC;
   const values = rows.flatMap((p) =>
     p
       .slice(1)

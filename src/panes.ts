@@ -1,3 +1,4 @@
+import { temperature, celsius, type Temperature } from "./temperature";
 import { coolingAt, type Bath } from "./control/cooling";
 export function panes(mock: boolean) {
   const key = "sous-speed:v2:" + (mock ? "demo" : "live");
@@ -32,7 +33,7 @@ export function panes(mock: boolean) {
 <p id="speed"></p><p id="limits"></p><div class="meta">Suggested setpoint <b id="suggest">—</b></div><div class="meta">Estimated time to target <b id="eta">—</b></div>
 <p id="guide" role="status"></p>
 <button id="begin">Start shadow</button><button id="insert" hidden>Food added · Begin tracking</button><button hidden id="dial"></button><button id="finish" hidden>End session</button><button id="loss" hidden>Simulate cooker disconnect</button>
-<p>Reaching a core temperature alone does not establish pasteurization. Time at temperature matters, especially for poultry, ground meat and targets below 130°F. <a href="https://ask.fsis.usda.gov/article/What-is-a-safe-internal-temperature-for-cooking-meat-and-poultry" target="_blank" rel="noopener">USDA guidance</a></p>
+<p>Reaching a core temperature alone does not establish pasteurization. Time at temperature matters, especially for poultry, ground meat and targets below <span id="foodLimit"></span>. <a href="https://ask.fsis.usda.gov/article/What-is-a-safe-internal-temperature-for-cooking-meat-and-poultry" target="_blank" rel="noopener">USDA guidance</a></p>
 </article>
 <article class="pane" id="cal" hidden>
 <div class="row">Hardware testing <small id="count"></small></div>
@@ -44,14 +45,14 @@ export function panes(mock: boolean) {
 <div id="pair"><button id="pairNano">Connect cooker</button><button id="pairProbe">Connect probe</button></div>
 <label id="closure" hidden>After closing the page<select id="outcome"><option value="">Select an observation</option><option>Kept running at the same setpoint</option><option>Stopped on its own</option><option>Changed setpoint or showed an alert</option></select></label>
 <p role="status" id="testStatus"></p>
-<button id="nextTest"></button><button id="cancelTest" hidden>Cancel test</button>
+<button id="nextTest"></button><button id="alreadyDone" hidden>Already done · Skip</button><button id="cancelTest" hidden>Cancel test</button>
 </div>
 <details class="evidence"><summary>Steps and recorded results</summary><div id="historySteps"></div><button id="restartGuide">Restart hardware tests</button></details>
 <label>Additional notes (optional)<textarea rows="2" id="notes" placeholder="Firmware, physical observations or unexpected behavior"></textarea></label>
 <button id="report">Download test report</button>
-<h3>Pot cooldown</h3><p>Keep the same lid, water level and pot for future runs. Start with plain water and an idle Nano. Heat to 145°F, then set 120°F and measure down to 125°F. Keep fan and cord away from water. Use a GFCI outlet. Leave the water undisturbed until the fit completes.</p>
+<h3>Pot cooldown</h3><p>Keep the same lid, water level and pot for future runs. Start with plain water and an idle Nano. <span id="coolTargets"></span> Keep fan and cord away from water. Use a GFCI outlet. Leave the water undisturbed until the fit completes.</p>
 <div class="fields"><label>Setup name<input id="name" maxlength="40" placeholder="Open tub"></label><label>Container<input id="container" maxlength="50" value="12 qt tub"></label><label>Water (L)<input type="number" min="6" max="12" id="volume" value="10"></label></div>
-<div class="options"><label><input id="lid" type="checkbox"> Lid</label><label><input id="sleeve" type="checkbox"> Sleeve</label><label><input id="fan" type="checkbox"> Fan</label></div><button id="heat">Heat to 145°F</button><button id="cool" hidden>Lower to 120°F and measure</button><button id="abort" hidden>Cancel calibration and stop</button>
+<div class="options"><label><input id="lid" type="checkbox"> Lid</label><label><input id="sleeve" type="checkbox"> Sleeve</label><label><input id="fan" type="checkbox"> Fan</label></div><button id="heat"></button><button id="cool" hidden></button><button id="abort" hidden>Cancel calibration and stop</button>
 <p id="fit"></p><div id="pots"></div>
 <p id="reviewHint"></p><label class="review"><input type="checkbox" id="review">I compared a completed shadow run with the simulation and confirmed the response on this setup.</label>
 </article>
@@ -92,11 +93,29 @@ export function panes(mock: boolean) {
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   }
   const pots = get<Record<string, Bath>>("baths2", {});
+  let scale = temperature("F");
+  function setScale(d: Temperature) {
+    scale = d;
+    const heat = d.format(celsius(145)),
+      low = d.format(celsius(120));
+    field("foodLimit").textContent = d.format(celsius(130));
+    field("coolTargets").textContent =
+      `Heat to ${heat}, then set ${low} and measure down to ${d.format(celsius(125))}.`;
+    field("heat").textContent = `Heat to ${heat}`;
+    field("cool").textContent = `Lower to ${low} and measure`;
+    drawPots();
+  }
   function refresh() {
     field("pot").replaceChildren(new Option("Uncalibrated", ""));
+    drawPots();
+    for (const name of Object.keys(pots))
+      field("pot").append(new Option(name, name));
+    field("pot").value = get("selected2", "");
+    syncVolume();
+  }
+  function drawPots() {
     field("pots").replaceChildren();
     for (const [name, rate] of Object.entries(pots)) {
-      field("pot").append(new Option(name, name));
       const p = document.createElement("p");
       p.textContent =
         name +
@@ -111,12 +130,11 @@ export function panes(mock: boolean) {
           rate.fan ? "fan" : "no fan",
         ].join(", ") +
         " · " +
-        coolingAt(rate, 130).toFixed(2) +
-        " °F/min at 130°F";
+        scale.rate(coolingAt(rate, 130)) +
+        " at " +
+        scale.format(celsius(130));
       field("pots").append(p);
     }
-    field("pot").value = get("selected2", "");
-    syncVolume();
   }
   function syncVolume() {
     const b = pots[field("pot").value];
@@ -190,5 +208,17 @@ export function panes(mock: boolean) {
     active = undefined;
     list();
   }
-  return { get, save, field, tab, download, pots, record, start, row, end };
+  return {
+    setScale,
+    get,
+    save,
+    field,
+    tab,
+    download,
+    pots,
+    record,
+    start,
+    row,
+    end,
+  };
 }

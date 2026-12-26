@@ -2,7 +2,8 @@ import { choose, connectNano, connectProbe } from "./ble/link";
 import { NanoClient } from "./ble/NanoClient";
 import { Override, Supervisor } from "./control/Supervisor";
 import { probe } from "./protocol/probe";
-import { Cmd, celsius, fahrenheit, value } from "./protocol/nano";
+import { Cmd, value } from "./protocol/nano";
+import { celsius, fahrenheit, temperature } from "./temperature";
 import { simulator } from "./sim/devices";
 import { curve, coolingAt } from "./control/cooling";
 import {
@@ -85,11 +86,12 @@ let last = 0,
   bathAt = 0,
   connected = false;
 let stopping = false;
-let f = true,
+let f = ui.get<string>("displayUnit", "F") !== "C",
   target = 55;
-const unit = () => (f ? "°F" : "°C");
-const display = (c: number) => (f ? fahrenheit(c) : c);
-const temp = (v?: number) => (v === undefined ? "—" : display(v).toFixed(1));
+let scale = temperature(f ? "F" : "C");
+const unit = () => scale.symbol;
+const temp = (v?: number) =>
+  v === undefined ? "—" : scale.fromC(v).toFixed(1);
 function edit() {
   input("target").value = temp(target);
   show("degrees", unit());
@@ -103,10 +105,7 @@ function render() {
   ] as const)
     el(id).innerHTML = temp(v) + "<sup>" + unit() + "</sup>";
   show("read", actual === undefined ? "—" : temp(actual) + unit());
-  show(
-    "unit",
-    control?.nano.unit == null ? "" : "· " + (control.nano.unit ? "°F" : "°C"),
-  );
+  show("unit", control?.nano.unit == null ? "" : "· " + unit());
   show("state", since ? "Running" : ready ? "Idle" : "Standby");
   el("state").classList.toggle("live", !!since);
   const s = Math.floor((since ? Date.now() - since : elapsed) / 1000);
@@ -544,13 +543,16 @@ el("dismiss").onclick = () => dialog.close();
 for (const id of ["f", "c"])
   el(id).onclick = () => {
     f = id === "f";
+    scale = temperature(f ? "F" : "C");
+    ui.save("displayUnit", scale.unit);
+    ui.setScale(scale);
     edit();
     render();
     plot(f);
   };
 input("target").oninput = () => {
   const v = input("target").valueAsNumber;
-  target = f ? celsius(v) : v;
+  target = scale.toC(v);
 };
 for (const id of ["plus", "minus"])
   el(id).onclick = () => {
@@ -798,7 +800,7 @@ function renderFlow() {
   if (steak)
     show(
       "steakInfo",
-      "40°F start · 130°F target · 10 L open tub with fan. Shadow and automatic use the tuned planner. Select a matching calibration. The 59 min model estimate assumes 0.75°F/min cooling at 130°F. " +
+      `${scale.format(celsius(40))} start · ${scale.format(celsius(130))} target · 10 L open tub with fan. Shadow and automatic use the tuned planner. Select a matching calibration. The 59 min model estimate assumes ${scale.rate(0.75)} cooling at ${scale.format(celsius(130))}. ` +
         (mock ? "Demo readings are accelerated." : ""),
     );
 
@@ -831,7 +833,7 @@ function renderFlow() {
   show(
     "limits",
     (pot || (steak && mock)
-      ? cfg.cooling.toFixed(2) + " °F/min"
+      ? scale.rate(cfg.cooling)
       : "Slow cooling assumed") +
       " · Initial setpoint " +
       temp(cap(cfg)) +
@@ -844,10 +846,10 @@ function renderFlow() {
     "speed",
     cfg.boost
       ? "Requested +" +
-          cfg.boost +
-          "°F · limit at ¼ inch +" +
-          ((evenLimit(cfg) - cfg.target) * 1.8).toFixed(1) +
-          "°F. Slow cooling may reduce the initial setpoint."
+          scale.difference(cfg.boost / 1.8) +
+          " · limit at ¼ inch +" +
+          scale.difference(evenLimit(cfg) - cfg.target) +
+          ". Slow cooling may reduce the initial setpoint."
       : "Constant bath · logging only. Set the Nano manually.",
   );
   show(
@@ -866,10 +868,9 @@ function renderFlow() {
               " min"
             : "Check probe placement") +
           " · fit error " +
-          fit.rmse.toFixed(2) +
-          "°C · uncertainty ±" +
-          fit.uncertainty.toFixed(2) +
-          "°C" +
+          scale.difference(fit.rmse, 2) +
+          " · uncertainty ±" +
+          scale.difference(fit.uncertainty, 2) +
           (latest && latest.prediction >= 2
             ? " · probe estimate " + temp(latest.estimatedCore) + unit()
             : "")
@@ -1129,7 +1130,7 @@ function begin(cal = "", resume = false) {
   if (cal)
     show(
       "fit",
-      "Heating to 145°F. When ready, tap Lower to start measurement.",
+      `Heating to ${scale.format(celsius(145))}. When ready, tap Lower to start measurement.`,
     );
   if (auto) void write(j, !since);
   else {
@@ -1172,8 +1173,7 @@ function tick() {
           " · " +
           coolPoints.length +
           " samples · " +
-          rate.toFixed(2) +
-          " °F/min",
+          scale.rate(rate),
       );
       if (water <= celsius(125)) {
         if (coolPoints.length >= 8 && rate > 0 && Number.isFinite(rate)) {
@@ -1191,7 +1191,7 @@ function tick() {
             sleeve: field("sleeve").checked,
             fan: field("fan").checked,
           });
-          show("fit", "Saved " + rate.toFixed(2) + " °F/min for " + j.cal);
+          show("fit", "Saved " + scale.rate(rate) + " for " + j.cal);
         } else warn("Insufficient cooldown measurements. Repeat the test.");
         void stop();
       }
@@ -1244,7 +1244,10 @@ function tick() {
   show(
     "eta",
     fit.good && row.time >= 120 && seconds && seconds > 0
-      ? "~" + Math.ceil(seconds / 60) + " min to target −1°F"
+      ? "~" +
+          Math.ceil(seconds / 60) +
+          " min to target −" +
+          scale.difference(1 / 1.8)
       : "—",
   );
   if (decision.issue) {
@@ -1384,6 +1387,7 @@ async function runBench(kind: BenchKind) {
       c,
       kind,
       task.signal,
+      () => scale,
       guide.status,
       (value, rpm, bath) => {
         actual = value;
@@ -1410,7 +1414,7 @@ const guide = hardware(
     connected,
     water,
     core,
-    unit: control?.nano.unit,
+    display: scale,
     motor,
     actual,
     at: bathAt,
@@ -1427,6 +1431,7 @@ const guide = hardware(
   () => void stop(),
   (ice) => sim.reference(ice),
 );
+ui.setScale(scale);
 setupFlow();
 resetButton(true);
 resetButton(false);

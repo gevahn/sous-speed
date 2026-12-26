@@ -1,3 +1,9 @@
+import {
+  benchTarget,
+  benchLower,
+  rampTarget,
+  type Temperature,
+} from "./temperature";
 import type { BenchKind } from "./hardware";
 import type { Supervisor } from "./control/Supervisor";
 import { Cmd, value } from "./protocol/nano";
@@ -6,6 +12,7 @@ export async function testCooker(
   c: Supervisor,
   kind: BenchKind,
   signal: AbortSignal,
+  display: () => Temperature,
   status: (s: string) => void,
   update: (t: number, motor: number, water: number) => void,
 ) {
@@ -55,41 +62,45 @@ export async function testCooker(
       throw Error("Clear the existing timer on the Nano first.");
     check();
     started = true;
-    status("Starting at 35°C…");
-    let expected = await c.apply(35, true);
+    status("Starting at " + display().format(benchTarget) + "…");
+    let expected = await c.apply(benchTarget, true);
     await wait(3500);
     const motor = await read(expected);
     if (motor <= 0) throw Error("Motor did not start.");
-    const evidence = ["35°C · motor " + motor];
+    const evidence = [display().format(expected) + " · motor " + motor];
     if (kind === "changes") {
-      for (const target of [36, 35]) {
+      for (const target of [benchLower, benchTarget]) {
         status(
           "Motor running · checking " +
-            expected.toFixed(1) +
-            "°C before changing to " +
-            target +
-            "°C",
+            display().format(expected) +
+            " before changing to " +
+            display().format(target),
         );
         await wait(7000);
         if ((await read(expected)) <= 0)
           throw Error("Motor stopped before setpoint change.");
         check();
         expected = await c.apply(target, false, undefined, false, expected);
-        status("Read back " + expected.toFixed(1) + "°C · checking motor");
+        status("Read back " + display().format(expected) + " · checking motor");
         const after = await read(expected);
         await wait(3500);
         const delayed = await read(expected);
         if (after <= 0 || delayed <= 0)
           throw Error("Motor stopped during the change.");
         evidence.push(
-          expected.toFixed(1) + "°C · motor " + after + " then " + delayed,
+          display().format(expected) + " · motor " + after + " then " + delayed,
         );
       }
       detail = evidence.join(" → ");
     } else if (kind === "ramp") {
       const warm = Date.now();
-      while (Math.abs(bath - 35) > 0.4) {
-        status("Waiting for 35°C · bath " + bath.toFixed(1) + "°C");
+      while (Math.abs(bath - benchTarget) > 0.4) {
+        status(
+          "Waiting for " +
+            display().format(benchTarget) +
+            " · bath " +
+            display().format(bath),
+        );
         if (Date.now() - warm >= 1200000) throw Error("Warm-up timed out.");
         await wait(5000);
         if ((await read(expected)) <= 0) throw Error("Motor stopped.");
@@ -120,15 +131,14 @@ export async function testCooker(
             "Ramp " +
               step +
               "/20 · bath " +
-              bath.toFixed(1) +
-              "°C · max lag " +
-              lag.toFixed(1) +
-              "°F",
+              display().format(bath) +
+              " · max lag " +
+              display().difference(lag / 1.8),
           );
         }
         check();
         expected = await c.apply(
-          35 - (step * 0.2) / 1.8,
+          rampTarget(step),
           false,
           undefined,
           false,
@@ -144,12 +154,12 @@ export async function testCooker(
             ? "Lagging"
             : "Smooth within screening limits") +
         " · largest sample change " +
-        jump.toFixed(2) +
-        "°F · peak lag " +
-        lag.toFixed(2) +
-        "°F · final readback " +
-        expected.toFixed(2) +
-        "°C\nsecond,setC,bathC\n" +
+        display().difference(jump / 1.8, 2) +
+        " · peak lag " +
+        display().difference(lag / 1.8, 2) +
+        " · final readback " +
+        display().format(expected, 2) +
+        "\nsecond,setC,bathC\n" +
         rows.join("\n");
     } else {
       check();
@@ -171,7 +181,8 @@ export async function testCooker(
           if (elapsed < 45)
             throw Error("Timer cleared early after " + elapsed + " seconds.");
           detail =
-            "Timer read 1 → 0 min after " +
+            display().format(expected) +
+            " · Timer read 1 → 0 min after " +
             elapsed +
             " s · motor " +
             speed +

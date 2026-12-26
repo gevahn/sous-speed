@@ -1,4 +1,6 @@
 import { encode } from "./cobs";
+import { celsius } from "../temperature";
+export { celsius, fahrenheit } from "../temperature";
 export enum Cmd {
   Set = 3,
   Target = 4,
@@ -59,8 +61,6 @@ function fields(bytes: Uint8Array) {
   };
 }
 export const value = (bytes: Uint8Array) => fields(bytes).num(1);
-export const celsius = (f: number) => (f - 32) / 1.8;
-export const fahrenheit = (c: number) => c * 1.8 + 32;
 export function sensor(bytes: Uint8Array) {
   const f = fields(bytes),
     raw = f.num(1),
