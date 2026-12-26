@@ -2,7 +2,10 @@ import { limit, type Setup } from "./Controller";
 import { boundary, harmonics, weights, type Fit } from "./Estimator";
 export type Phase = "Preheat" | "Boost" | "Ride down" | "Hold";
 export const cap = (cfg: Setup) =>
-  limit(cfg.target, Math.min(cfg.boost, cfg.cooling * 15));
+  limit(
+    cfg.target,
+    Math.min(cfg.boost, cfg.cooling * 15, cfg.steak ? 12 : Infinity),
+  );
 export const evenLimit = (cfg: Setup) =>
   cfg.target + (1 + (cfg.boost - 8) * 0.5) / 1.8;
 export function forecast(

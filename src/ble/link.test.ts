@@ -73,6 +73,8 @@ it.each([1000, 5500])(
     const stop = ask(Cmd.Stop);
     await vi.advanceTimersByTimeAsync(0);
     expect(sent.at(-1)).toBe(Cmd.Stop);
+    reply(Cmd.Sensors);
+    if (delay > 5000) reply(Cmd.Sensors);
     reply(Cmd.Stop);
     await stop;
     expect(await sensor).toContain("cancelled for Stop");
@@ -83,6 +85,8 @@ it.each([1000, 5500])(
 );
 it.each([
   [Cmd.Sensors, false, 2],
+  [Cmd.Target, false, 2],
+  [Cmd.Units, false, 2],
   [Cmd.Sensors, true, 1],
   [Cmd.Start, false, 1],
   [Cmd.Set, false, 1],
@@ -97,5 +101,21 @@ it.each([
     expect(await result).toContain("timed out");
     expect(sent).toEqual(Array(count).fill(cmd));
     expect(disconnect).toHaveBeenCalledTimes(1);
+  },
+);
+it.each([Cmd.Target, Cmd.Units])(
+  "recovers a lost verification response for %i without replaying a set",
+  async (cmd) => {
+    const { ask, reply, sent, disconnect } = await setup();
+    const write = ask(Cmd.Set, 1376);
+    await vi.advanceTimersByTimeAsync(0);
+    reply(Cmd.Set);
+    await write;
+    const verify = ask(cmd);
+    await vi.advanceTimersByTimeAsync(5200);
+    reply(cmd);
+    await verify;
+    expect(sent).toEqual([Cmd.Set, cmd, cmd]);
+    expect(disconnect).not.toHaveBeenCalled();
   },
 );

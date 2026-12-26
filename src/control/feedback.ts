@@ -31,7 +31,7 @@ export function update(
   const history = state.history;
   if (!history.length || t - history.at(-1)!.time >= 30) {
     history.push(row);
-    const fit = estimate(history, hint);
+    const fit = estimate(history, hint, cfg.diffusivity);
     state.fit = fit;
     if (!fit.good) state.bad = state.bad < 0 ? t : state.bad;
     else state.bad = -1;

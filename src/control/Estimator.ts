@@ -7,15 +7,19 @@ export const harmonics = [1, 3, 5, 7, 9, 11];
 export const weights = harmonics.map(
   (m, i) => (4 * (i % 2 ? -1 : 1)) / (Math.PI * m),
 );
-export const tauFor = (mm: number) =>
-  (4 * (mm / 2 + boundary) ** 2) / (Math.PI ** 2 * alpha);
+export const tauFor = (mm: number, diffusivity = alpha) =>
+  (4 * (mm / 2 + boundary) ** 2) / (Math.PI ** 2 * diffusivity);
 export function profile(modes: number[], bath: number, x: number) {
   let v = bath;
   for (let i = 0; i < modes.length; i++)
     v += modes[i] * Math.cos((harmonics[i] * Math.PI * x) / 2);
   return v;
 }
-export function estimate(history: Reading[], hint?: number) {
+export function estimate(
+  history: Reading[],
+  hint?: number,
+  diffusivity = alpha,
+) {
   const first = history[0],
     last = history[history.length - 1],
     age = last.time - first.time;
@@ -42,7 +46,7 @@ export function estimate(history: Reading[], hint?: number) {
   }
   // Linearity lets us solve for initial temperature analytically for each geometry.
   for (const width of candidates) {
-    const tau = tauFor(width),
+    const tau = tauFor(width, diffusivity),
       span = width / 2 + boundary;
     const base = weights.map((w) => w * (seed - first.bath));
     for (let k = 1; k < history.length; k++) {
@@ -172,7 +176,7 @@ export function estimate(history: Reading[], hint?: number) {
     start,
     modes,
     bath: last.bath,
-    tau: tauFor(mm),
+    tau: tauFor(mm, diffusivity),
     center,
     uncertainty,
     good,

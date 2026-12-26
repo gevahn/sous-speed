@@ -44,6 +44,9 @@ test("physical transport shows a candidate water reading but locks writes until 
         connect: async () => ({ getPrimaryService: async () => service }),
       },
     });
+    window.addEventListener("test-drop", () =>
+      device.dispatchEvent(new Event("gattserverdisconnected")),
+    );
     Object.defineProperty(navigator, "bluetooth", {
       value: { requestDevice: async () => device },
     });
@@ -64,6 +67,11 @@ test("physical transport shows a candidate water reading but locks writes until 
   await expect(page.locator("pre")).toContainText(
     "Water sensor scale confirmed",
   );
+  await page.evaluate(() => window.dispatchEvent(new Event("test-drop")));
+  await page.clock.runFor(1600);
+  await expect(page.locator("#ns")).toHaveText("Online");
+  await expect(page.locator("#scaleCard")).toBeHidden();
+  await expect(page.locator("#water")).toHaveText("132.3°F");
 });
 for (const mode of [
   "read",

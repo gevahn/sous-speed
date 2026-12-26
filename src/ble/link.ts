@@ -228,7 +228,10 @@ export async function connectNano(
   let queue = Promise.resolve();
   let interruptRead: (() => void) | undefined;
   let stopsQueued = 0;
-  const interrupted = new SensorReadCancelled("Sensor read cancelled for Stop");
+  const readOnly = (cmd: Cmd) =>
+    [Cmd.Sensors, Cmd.Units, Cmd.Target].includes(cmd);
+  const possibleDuplicates = new Set<number>();
+  const interrupted = new SensorReadCancelled("Nano read cancelled for Stop");
   return (cmd, arg) => {
     if (cmd === Cmd.Stop) {
       stopsQueued++;
@@ -237,7 +240,9 @@ export async function connectNano(
     const result = queue.then(async () => {
       if (cmd === Cmd.Stop) stopsQueued--;
       if (closed) throw Error("Connection lost");
-      if (cmd === Cmd.Sensors && stopsQueued) throw interrupted;
+      if (readOnly(cmd) && stopsQueued) throw interrupted;
+      let awaitingWrite = false;
+      const name = "Nano " + Cmd[cmd];
       let retryTimer: number | undefined;
       let retry = false;
       rx.data = [];
@@ -248,9 +253,14 @@ export async function connectNano(
           abort = reject;
 
           pending = (b) => {
-            // A second sensor reply may arrive during a subsequent command.
-            if (cmd !== Cmd.Sensors && b[0] === 0 && b[1] === Cmd.Sensors) {
-              log("Nano Sensors late reply ignored", b);
+            // Replies carry a command ID, but no request ID.
+            if (
+              cmd !== b[1] &&
+              b[0] === 0 &&
+              (possibleDuplicates.delete(b[1]) ||
+                (cmd === Cmd.Stop && readOnly(b[1])))
+            ) {
+              log("Nano " + Cmd[b[1]] + " late reply ignored", b);
               return;
             }
             if (b[0] === 0 && b[1] === cmd) resolve(b.slice(2));
@@ -265,15 +275,17 @@ export async function connectNano(
                 (cmd === Cmd.Timer ? " " + arg + " min" : ""),
               new Uint8Array(),
             );
+          awaitingWrite = true;
           for (let i = 0; i < packet.length; i += 20) {
             const part = packet.slice(i, i + 20);
             log("TX", part);
             await tx.writeValueWithResponse(part);
           }
+          awaitingWrite = false;
         };
         const send = async () => {
           await write();
-          if (cmd !== Cmd.Sensors || closed) return;
+          if (!readOnly(cmd) || closed) return;
           // Only retry an acknowledged request with a missing response.
           // Never overlap Bluetooth writes or extend the original deadline.
           interruptRead = () => abort?.(interrupted);
@@ -286,8 +298,9 @@ export async function connectNano(
           ]);
           if (!missing || closed || stopsQueued) return;
           retry = true;
+          possibleDuplicates.add(cmd);
           rx.data = [];
-          log("Nano Sensors retry 1/1 · no complete reply", new Uint8Array());
+          log(name + " retry 1/1 · no complete reply", new Uint8Array());
           interruptRead = undefined;
           await write();
           interruptRead = () => abort?.(interrupted);
@@ -298,12 +311,23 @@ export async function connectNano(
           Promise.all([response, send()]),
           10000,
         );
-        if (retry) log("Nano Sensors recovered after retry", new Uint8Array());
+        if (retry) log(name + " recovered after retry", new Uint8Array());
         return reply;
       } catch (e) {
-        if (e === interrupted) throw e;
+        if (e === interrupted) {
+          possibleDuplicates.add(cmd);
+          throw e;
+        }
         closed = true;
-        log("Nano " + Cmd[cmd] + " failed: " + String(e), new Uint8Array());
+        log(
+          name +
+            " failed: " +
+            String(e) +
+            " · " +
+            (awaitingWrite ? "Bluetooth write pending" : "waiting for reply") +
+            (retry ? " after retry" : ""),
+          new Uint8Array(),
+        );
         device.gatt?.disconnect();
         throw e;
       } finally {

@@ -21,19 +21,32 @@ export function panes(mock: boolean) {
 <div id="resume" hidden></div>
 <article class="pane" id="cook" hidden>
 <div class="row">Feedback control <small id="phase">Idle</small></div>
-<p>Set the final target in Cooker controls. Shadow suggests changes for you to apply on the Nano. Automatic sends them directly.</p>
-<label>Cook profile<select id="preset"><option value="standard">Custom</option><option value="steak">1½-inch steak · 10 L with fan</option></select></label><p id="steakInfo" hidden></p><div class="fields"><label>Mode<select id="method"><option>Shadow</option><option>Planner shadow</option><option>Automatic</option><option>Constant reference</option></select></label>
-<label>Evenness ↔ Speed<input id="boost" type="range" min="8" max="18" step="1" value="10"></label>
+<div class="fields foodFields">
+<label>Protein<select id="protein"><option>Beef</option><option>Chicken</option></select></label>
+<label>Cut<select id="cut"></select></label>
+<label>Doneness<select id="doneness"></select></label>
+</div>
+<p id="cutTip"></p>
+<div id="tradeoff">
+<div class="row"><label for="boost">Speed &amp; evenness</label><b id="balance"></b></div>
+<input id="boost" type="range" min="8" max="18" step="1" value="10" aria-describedby="speed">
+<div class="row ends"><span>Most even</span><span>Fastest</span></div>
+<div class="temperatures"><div>Center target<b id="centerTarget"></b></div><div>¼″ peak goal<b id="outerGoal"></b></div><div>Bath cap<b id="bathCap"></b></div></div>
+<p id="speed"></p>
+</div>
+<p class="foodNote"><span id="foodSafety"></span> <a href="https://www.foodsafety.gov/food-safety-charts/safe-minimum-internal-temperatures" target="_blank" rel="noopener">USDA guidance</a></p>
+<label>Cook profile<select id="preset"><option value="standard">Custom</option><option value="steak">1½-inch steak · 10 L with fan</option></select></label><p id="steakInfo" hidden></p><div class="fields"><label>Mode<select id="method"><option>Shadow</option><option>Baseline shadow</option><option>Automatic</option><option>Constant reference</option></select></label>
+
 <label>Pot<select id="pot"></select></label>
 <label>Water (L)<input id="litres" type="number" min="6" max="12" value="10"></label><label>Thickness (in, optional)<input type="number" min="0.6" max="2.9" step="0.1" id="thickness" placeholder="Auto"></label></div>
 <details class="placement"><summary>Probe placement · 25–35° from flat</summary>
 <svg viewBox="0 0 320 135" role="img" aria-label="Probe at 30 degrees into the thickest section with tip beyond center"><rect x="10" y="53" width="300" height="76" rx="32" fill="#ebafa0"/><path d="M15 91H305" stroke="#9b4935" stroke-dasharray="5 4"/><path d="M106 109L264 18" stroke="#363e44" stroke-width="7"/><path d="M224 41L282 8" stroke="#ecac21" stroke-linecap="round" stroke-width="13"/><path d="M112 105L225 40" stroke="white" stroke-width="4" stroke-dasharray="3 13"/><text x="126" y="41" font-size="15">30°</text></svg>
 <p>Use the thickest part. Insert just past the middle. Choose a cap you can accept at the thinnest part. Tie uneven roasts and keep pieces apart. If you can’t reach the coldest point use a constant bath.</p></details>
 <p id="profile"></p><p id="remind" role="status"></p>
-<p id="speed"></p><p id="limits"></p><div class="meta">Suggested setpoint <b id="suggest">—</b></div><div class="meta">Estimated time to target <b id="eta">—</b></div>
+<p id="limits"></p><div class="meta">Suggested setpoint <b id="suggest">—</b></div><div class="meta">Estimated time to target <b id="eta">—</b></div>
 <p id="guide" role="status"></p>
 <button id="begin">Start shadow</button><button id="insert" hidden>Food added · Begin tracking</button><button hidden id="dial"></button><button id="finish" hidden>End session</button><button id="loss" hidden>Simulate cooker disconnect</button>
-<p>Reaching a core temperature alone does not establish pasteurization. Time at temperature matters, especially for poultry, ground meat and targets below <span id="foodLimit"></span>. <a href="https://ask.fsis.usda.gov/article/What-is-a-safe-internal-temperature-for-cooking-meat-and-poultry" target="_blank" rel="noopener">USDA guidance</a></p>
+<p>Shadow suggests changes. Automatic sends them to the Nano. Reaching the target does not confirm pasteurization.</p>
 </article>
 <article class="pane" id="cal" hidden>
 <div class="row">Hardware testing <small id="count"></small></div>
@@ -98,7 +111,7 @@ export function panes(mock: boolean) {
     scale = d;
     const heat = d.format(celsius(145)),
       low = d.format(celsius(120));
-    field("foodLimit").textContent = d.format(celsius(130));
+
     field("coolTargets").textContent =
       `Heat to ${heat}, then set ${low} and measure down to ${d.format(celsius(125))}.`;
     field("heat").textContent = `Heat to ${heat}`;
@@ -191,7 +204,7 @@ export function panes(mock: boolean) {
       title,
       id: new Date().toISOString(),
       lines: [
-        "time,T1,T2,T3,T4,T5,T6,T7,T8,coreSensor,bath,sent,readback,state,alerts,suggested,probeEstimate,center,tauSeconds,fitRMSE,uncertainty,quarterInch,probeSeconds",
+        "time,T1,T2,T3,T4,T5,T6,T7,T8,coreSensor,bath,sent,readback,state,alerts,suggested,probeEstimate,center,tauSeconds,fitRMSE,uncertainty,quarterInch,probeSeconds,cut,diffusivityMM2s,requestedBoostF",
       ],
     };
     history.unshift(active);

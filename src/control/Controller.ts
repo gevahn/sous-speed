@@ -22,6 +22,8 @@ export type Setup = {
   boost: number;
   cooling: number;
   steak?: boolean;
+  cut?: string;
+  diffusivity?: number;
 };
 export function initial({ target, boost, cooling }: Setup) {
   // Limit excess heat to a few minutes of passive cooling.

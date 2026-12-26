@@ -26,6 +26,7 @@ import { plot, trajectory } from "./chart";
 import { hardware, type BenchKind } from "./hardware";
 import { testCooker } from "./bench";
 import { panes } from "./panes";
+import { foodControls } from "./food";
 import {
   guard,
   slope,
@@ -468,7 +469,16 @@ async function connect(
       if (disconnected) return;
       stage("Reading units and bath");
       const nano = new NanoClient(ask);
-      if (known && recover) nano.bathScale = confirmedScale;
+      if (known && known.id === deviceId && confirmedScale) {
+        // This scale is only confirmed for ambiguous water packets in °F.
+        // units() invalidates it before any writes if the Nano has changed units.
+        nano.unit = 1;
+        nano.bathScale = confirmedScale;
+        log(
+          "Nano reconnect · rechecking units for confirmed water scale " +
+            confirmedScale,
+        );
+      }
       control = new Supervisor(nano);
       await poll();
     }
@@ -668,6 +678,7 @@ for (const id of ["plus", "minus"])
       ),
     );
     edit();
+    renderFlow();
   };
 el("copy").onclick = async () => {
   try {
@@ -770,6 +781,9 @@ function logRow(state: string) {
     job?.feedback.fit?.uncertainty,
     job?.feedback.fit?.depth(6.35),
     t?.secondsRemaining,
+    job?.cfg.cut,
+    job?.cfg.diffusivity,
+    job?.cfg.boost,
   ]);
   sent = undefined;
   alerts = "";
@@ -781,7 +795,7 @@ function endSession(reason: string) {
       !job.auto &&
       !job.notice &&
       !job.reference &&
-      (job.strategy === "baseline" || job.cfg.steak) &&
+      job.strategy === "planner" &&
       !job.cal &&
       shadowAt &&
       Date.now() - shadowAt >= 120000 &&
@@ -801,6 +815,7 @@ function endSession(reason: string) {
   persist(null);
   pauseReason = "";
   ui.save("paused", "");
+  ui.save("resumeFood", null);
   ui.save("active", null);
   show("eta", "—");
   show("guide", reason);
@@ -829,6 +844,7 @@ function pauseFlow(reason: string, lower: boolean) {
   shadowAt = 0;
   pauseReason = reason;
   ui.save("paused", reason);
+  ui.save("resumeFood", j.auto && !j.cal ? j.cfg : null);
   if (j.auto) {
     target = j.cfg.target;
     edit();
@@ -859,12 +875,27 @@ async function restoreTarget() {
     render();
   }
 }
+const food = foodControls((c) => {
+  if (job || busy || stopping || restoring || recover) return;
+  if (steakProfile()) field("preset").value = "standard";
+  target = c;
+  edit();
+  renderFlow();
+});
 function steakProfile() {
   return field("preset").value === "steak";
 }
 function approvalKey() {
   const pot = field("pot").value;
-  return pot ? JSON.stringify([pot, field("preset").value]) : "";
+  return pot
+    ? JSON.stringify([
+        pot,
+        field("preset").value,
+        food.current().id,
+        field("boost").value,
+        target.toFixed(4),
+      ])
+    : "";
 }
 function matchingBath() {
   const bath = ui.pots[field("pot").value];
@@ -879,6 +910,8 @@ function config(): Setup {
         ? 0
         : field("boost").valueAsNumber,
     steak: steakProfile(),
+    cut: food.current().id,
+    diffusivity: food.current().alpha,
     cooling:
       mock && steakProfile()
         ? (375 * (1 + 0.04 * (celsius(130) - 60)) * 108) / 41840
@@ -902,11 +935,14 @@ function renderFlow() {
     pot = field("pot").value;
   const auto = field("method").value === "Automatic";
   const steak = steakProfile();
+  food.render(scale, target);
+  const chicken = food.current().protein === "Chicken";
+  const planner = field("method").value !== "Baseline shadow";
   field("steakInfo").hidden = !steak;
   if (steak)
     show(
       "steakInfo",
-      `${scale.format(celsius(40))} start · ${scale.format(celsius(130))} target · 10 L open tub with fan. Shadow and automatic use the tuned planner. Select a matching calibration. The 59 min model estimate assumes ${scale.rate(0.75)} cooling at ${scale.format(celsius(130))}. ` +
+      `${scale.format(celsius(40))} start · ${scale.format(celsius(130))} target · 10 L open tub with fan. Shadow and automatic use the tuned planner. Select a matching calibration. The 59 min model estimate applies at the original +${scale.difference(12 / 1.8)} setting and ${scale.rate(0.75)} cooling at ${scale.format(celsius(130))}. ` +
         (mock ? "Demo readings are accelerated." : ""),
     );
 
@@ -926,19 +962,23 @@ function renderFlow() {
     (!field("thickness").value || field("thickness").validity.valid) &&
     field("litres").valueAsNumber <= 12;
   const reason =
-    steak && !mock && !matchingBath()
-      ? "Calibrate a 10 L open setup with fan on and sleeve off."
-      : !configured
-        ? "Check target, optional thickness and water volume (6–12 L)."
-        : auto && !eligible()
-          ? "Finish hardware tests, calibrate this setup and review a shadow session through Hold."
-          : !good
-            ? "Connect the Nano and wait for a verified reading."
-            : !fresh
-              ? "Connect and insert the probe. Waiting for a valid normal reading."
-              : auto && since
-                ? "Stop the current run before starting automatic control."
-                : "";
+    chicken && cfg.target < celsius(165)
+      ? "Choose a chicken target of at least " +
+        scale.format(celsius(165)) +
+        "."
+      : steak && !mock && !matchingBath()
+        ? "Calibrate a 10 L open setup with fan on and sleeve off."
+        : !configured
+          ? "Check target, optional thickness and water volume (6–12 L)."
+          : auto && !eligible()
+            ? "Finish hardware checks and calibration, then review a Shadow run through Hold for this cut, target and slider setting."
+            : !good
+              ? "Connect the Nano and wait for a verified reading."
+              : !fresh
+                ? "Connect and insert the probe. Waiting for a valid normal reading."
+                : auto && since
+                  ? "Stop the current run before starting automatic control."
+                  : "";
   show(
     "limits",
     (pot || (steak && mock)
@@ -951,15 +991,55 @@ function renderFlow() {
       (!j ? reason : ""),
   );
   const fit = j?.feedback.fit;
+  const boost = Number(field("boost").value);
+  const balance =
+    boost === 8
+      ? "Most even"
+      : boost === 10
+        ? "Default"
+        : boost === 18
+          ? "Fastest"
+          : boost < 10
+            ? "More even"
+            : boost <= 12
+              ? "Balanced"
+              : "Faster";
+  const activeSlider = !!cfg.boost && !j?.cal;
+  const requested = cfg.target + cfg.boost / 1.8;
+  show("balance", activeSlider ? balance : j?.cal ? "Calibrating" : "Constant");
+  show(
+    "outerGoal",
+    activeSlider && planner && Number.isFinite(target)
+      ? scale.format(evenLimit(cfg))
+      : "—",
+  );
+  show(
+    "bathCap",
+    !j?.cal && Number.isFinite(target) ? scale.format(cap(cfg)) : "—",
+  );
+  field("boost").setAttribute(
+    "aria-valuetext",
+    balance + " · +" + scale.difference(boost / 1.8),
+  );
   show(
     "speed",
-    cfg.boost
-      ? "Requested +" +
+    j?.cal
+      ? "Water calibration in progress."
+      : activeSlider
+        ? "Requested bath +" +
           scale.difference(cfg.boost / 1.8) +
-          " · limit at ¼ inch +" +
-          scale.difference(evenLimit(cfg) - cfg.target) +
-          ". Slow cooling may reduce the initial setpoint."
-      : "Constant bath · logging only. Set the Nano manually.",
+          ". " +
+          (cap(cfg) < requested - 1e-6
+            ? steak && boost > 12
+              ? "The fan preset caps extra heat at +" +
+                scale.difference(12 / 1.8) +
+                " and may reduce it further for cooling. "
+              : "Cooling or the temperature ceiling limits the bath. "
+            : "") +
+          (planner
+            ? "Faster settings allow a hotter outer layer, measured in the model ¼ inch below the surface."
+            : "Select Shadow to model the outer layer.")
+        : "Constant bath · logging only. Set the Nano manually.",
   );
   show(
     "profile",
@@ -1023,6 +1103,9 @@ function renderFlow() {
   );
   for (const id of [
     "method",
+    "protein",
+    "cut",
+    "doneness",
     "preset",
     "pot",
     "litres",
@@ -1039,16 +1122,10 @@ function renderFlow() {
     "target",
   ])
     field(id).disabled = !!j || blocked;
+  if (!activeSlider) field("boost").disabled = true;
   if (pot) field("litres").disabled = true;
   if (steak)
-    for (const id of [
-      "target",
-      "minus",
-      "plus",
-      "litres",
-      "boost",
-      "thickness",
-    ])
+    for (const id of ["target", "minus", "plus", "litres", "thickness"])
       field(id).disabled = true;
   if (j || blocked)
     for (const id of ["apply", "start", "timer"]) field(id).disabled = true;
@@ -1072,6 +1149,11 @@ function renderFlow() {
   field("cool").hidden = !j?.cal || j.stage !== "Preheat";
   field("cool").disabled =
     !good || water === undefined || water < celsius(144.5);
+  const reviewKey = approvalKey();
+  if (field("review").dataset.key !== reviewKey) {
+    field("review").dataset.key = reviewKey;
+    field("review").checked = !!pot && ui.get("reviewFor", "") === reviewKey;
+  }
   field("review").disabled =
     !guide.complete() || !pot || ui.get("shadow", "") !== approvalKey();
   if (!j?.cal)
@@ -1162,6 +1244,8 @@ function begin(cal = "", resume = false) {
   if (job || recover || !control || busy || stopping || restoring || !ready)
     return;
   const auto = !!cal || resume || field("method").value === "Automatic";
+  if (!cal && food.current().protein === "Chicken" && target < celsius(165))
+    return;
   if (!cal && auto && !eligible()) return;
   if (cal && cal in Object.prototype) {
     show("fit", "Choose another pot name");
@@ -1213,9 +1297,7 @@ function begin(cal = "", resume = false) {
     feedback: session(),
     reference: !cal && field("method").value === "Constant reference",
     strategy:
-      cfg.steak || field("method").value === "Planner shadow"
-        ? "planner"
-        : "baseline",
+      field("method").value === "Baseline shadow" ? "baseline" : "planner",
     notice: "",
   };
   job = j;
@@ -1223,6 +1305,7 @@ function begin(cal = "", resume = false) {
   shadowAt = 0;
   if (auto) {
     ui.save("active", cfg);
+    ui.save("resumeFood", cal ? null : cfg);
     ui.save("device", deviceId);
     ui.save("resumeTarget", cfg.target);
     resumeTarget = cfg.target;
@@ -1230,7 +1313,9 @@ function begin(cal = "", resume = false) {
   ui.start(
     cal
       ? "Calibration · " + cal
-      : (cfg.steak ? "Fan steak · " : "") +
+      : (cfg.steak
+          ? "Fan steak · "
+          : food.current().protein + " " + food.current().name + " · ") +
           (auto ? "Automatic" : field("method").value) +
           " · " +
           temp(cfg.target) +
@@ -1394,6 +1479,7 @@ function setupFlow() {
   field("loss").hidden = !mock;
   field("preset").onchange = () => {
     if (steakProfile()) {
+      food.restore("steak");
       target = celsius(130);
       edit();
       field("boost").value = "12";
@@ -1420,11 +1506,24 @@ function setupFlow() {
     "afterend",
     '<button id="resumeButton" hidden>Resume at target</button>',
   );
-  const prior = ui.get<Setup | null>("active", null);
+  const active = ui.get<Setup | null>("active", null);
+  const prior =
+    active ?? (pauseReason ? ui.get<Setup | null>("resumeFood", null) : null);
   if (prior) {
+    if (prior.cut) {
+      food.restore(prior.cut);
+      field("boost").value = String(prior.boost || 10);
+      if (prior.steak) {
+        field("preset").value = "steak";
+        field("thickness").value = "1.5";
+        field("litres").value = "10";
+      }
+    }
     target = prior.target;
-    persist(prior);
-    pauseReason = "Interrupted session";
+    if (active) {
+      persist(active);
+      pauseReason = "Interrupted session";
+    }
     field("method").value = "Automatic";
     ui.tab("cook");
   }
@@ -1461,7 +1560,9 @@ function setupFlow() {
       tick();
     }
   };
-  document.addEventListener("input", renderFlow);
+  document.addEventListener("input", (e) => {
+    if (e.target !== field("doneness")) renderFlow();
+  });
   document.addEventListener("change", renderFlow);
 }
 

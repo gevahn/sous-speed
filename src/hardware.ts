@@ -100,7 +100,7 @@ export function hardware(
     if (channel === "ASYNC") asyncPackets++;
     if (
       recording &&
-      /^(Hardware |Probe |Nano flags |Nano Sensors |Nano .* failed|App |Cooker disconnected|Nano fault|ASYNC$)/.test(
+      /^(Hardware |Probe |Nano flags |Nano (Sensors|Units|Target|reconnect) |Nano .* failed|App |Cooker disconnected|Nano fault|ASYNC$)/.test(
         channel,
       )
     ) {

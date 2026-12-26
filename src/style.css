@@ -51,7 +51,9 @@ nav {
   opacity: 1;
   padding: 12px 4px;
   color: #676c65;
-  font: 600 12px Arial, sans-serif;
+  font:
+    600 12px Arial,
+    sans-serif;
   letter-spacing: normal;
   margin-left: -4px;
 }
@@ -683,4 +685,101 @@ textarea {
 #scaleCard button {
   background: #273831;
   color: white;
+}
+
+.foodFields {
+  grid-template-columns: 1fr 1fr 1.4fr;
+}
+#cook .foodFields label {
+  margin-bottom: 0;
+}
+#cook #cutTip {
+  margin-top: 6px;
+}
+#tradeoff {
+  border: 1px solid #d6e0d5;
+  border-radius: 16px;
+  padding: 14px 18px;
+  background: #f5f8f3;
+}
+#tradeoff label {
+  color: #242723;
+  font-size: 16px;
+  margin: 0;
+}
+#balance {
+  color: #24664b;
+  font-size: 13px;
+  letter-spacing: 0;
+}
+#tradeoff .ends {
+  font: 13px Arial;
+  letter-spacing: 0;
+  color: #485349;
+}
+#tradeoff #boost {
+  accent-color: #207451;
+  cursor: pointer;
+  height: 32px;
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  border: 0;
+}
+#tradeoff #boost:disabled {
+  cursor: default;
+}
+.temperatures {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  margin: 15px 0 8px;
+  padding-top: 13px;
+  border-top: 1px solid #d6e0d5;
+  font-size: 13px;
+  color: #515b50;
+}
+.temperatures div {
+  text-align: center;
+}
+.temperatures div + div {
+  border-left: 1px solid #d6e0d5;
+}
+.temperatures b {
+  display: block;
+  font-size: 22px;
+  color: #233d30;
+  letter-spacing: -0.7px;
+  margin-top: 4px;
+  font-variant-numeric: tabular-nums;
+}
+#tradeoff #speed {
+  margin: 10px 0 0;
+  font-size: 13px;
+}
+#cook .foodNote {
+  border-left: 3px solid #cb9357;
+  padding-left: 10px;
+  color: #584935;
+  font-size: 13px;
+}
+.foodNote a {
+  font-size: inherit;
+  text-decoration: underline;
+}
+@media (max-width: 610px) {
+  .foodFields {
+    grid-template-columns: 1fr 1fr;
+  }
+  .foodFields label:last-child {
+    grid-column: 1/-1;
+  }
+  #tradeoff {
+    padding: 12px 9px;
+  }
+  .temperatures {
+    font-size: clamp(10px, 3vw, 13px);
+  }
+  .temperatures b {
+    font-size: clamp(16px, 5vw, 21px);
+  }
 }
