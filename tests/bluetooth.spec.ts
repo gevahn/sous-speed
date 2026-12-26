@@ -55,18 +55,34 @@ test("physical transport shows a candidate water reading but locks writes until 
     "Water sensor scale confirmed",
   );
 });
-for (const mode of ["read", "notification", "stall"])
+for (const mode of ["read", "notification", "fallback", "stall"])
   test("probe after device selection: " + mode, async ({ page }) => {
     await page.clock.install();
     await page.addInitScript((mode) => {
       const view = new DataView(new ArrayBuffer(30));
       view.setUint16(8, 800, true);
       const ch = Object.assign(new EventTarget(), {
-        properties: { read: true },
+        properties: { read: true, notify: true },
         value: view,
-        startNotifications: async () => {},
+        startNotifications: async () => {
+          if (mode === "fallback") {
+            setTimeout(
+              () => ch.dispatchEvent(new Event("characteristicvaluechanged")),
+              10,
+            );
+            return;
+          }
+          return new Promise(() => {});
+        },
         readValue: async () => {
-          if (mode === "read") return view;
+          if (mode === "fallback") throw Error("Read unavailable");
+          if (mode === "read") {
+            const seq = view.getUint32(4, true) + 1;
+            view.setUint32(4, seq, true);
+            view.setUint16(8, seq === 1 ? 800 : 820, true);
+            ch.dispatchEvent(new Event("characteristicvaluechanged"));
+            return view;
+          }
           if (mode === "notification")
             setTimeout(
               () => ch.dispatchEvent(new Event("characteristicvaluechanged")),
@@ -99,5 +115,14 @@ for (const mode of ["read", "notification", "stall"])
     } else {
       await expect(page.locator("#ps")).toHaveText("Online");
       await expect(page.locator("#core")).toHaveText("68.0°F");
+      if (mode === "read") {
+        await page.clock.runFor(2200);
+        await expect(page.locator("#core")).toHaveText("69.8°F");
+        await page.click("#diagLink");
+        await expect(page.locator("pre")).toContainText(
+          "Reading status every 2 seconds",
+        );
+        expect((await page.innerText("pre")).match(/PROBE /g)).toHaveLength(2);
+      }
     }
   });

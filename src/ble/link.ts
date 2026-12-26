@@ -78,33 +78,93 @@ export async function connectProbe(
     "Probe status discovery",
     s.getCharacteristic(probe(1)),
   );
-  let got = false;
+  progress(
+    `Status flags · read ${!!c.properties.read}, notify ${!!c.properties.notify}, indicate ${!!c.properties.indicate}`,
+  );
+  let closed = false;
+  let timer = 0;
+  let previous: Uint8Array | undefined;
   let resolveFirst!: () => void;
   const first = new Promise<void>((resolve) => {
     resolveFirst = resolve;
   });
-  const deliver = (b: Uint8Array) => {
-    receive(b);
-    if (!got && b.length >= 30) {
-      got = true;
+  const deliver = (view: DataView) => {
+    if (closed) return;
+    const b = bytes(view);
+    // Reads can also fire characteristicvaluechanged. A repeated status
+    // (including the log sequence) must not refresh the control watchdog.
+    if (
+      previous &&
+      previous.length === b.length &&
+      previous.every((v, i) => v === b[i])
+    )
+      return;
+    if (b.length >= 30) {
+      previous = b.slice();
       resolveFirst();
     }
+    receive(b);
+    if (b.length < 30) progress("Short probe status (" + b.length + " bytes)");
   };
-  progress("Subscribing");
-  await subscribe(c, deliver);
-  if (!got) {
-    progress("Waiting for data");
-    // A successful GATT read may also dispatch a notification. Consume it once.
-    if (c.properties.read)
-      void c
-        .readValue()
-        .then((v) => {
-          if (!got) deliver(bytes(v));
-        })
-        .catch((e) => {
-          if (!got) progress("Waiting for notification (" + String(e) + ")");
-        });
-    await timed("First probe status", first, 15000);
+  const changed = () => {
+    if (c.value) deliver(c.value);
+  };
+  const stop = () => {
+    closed = true;
+    clearTimeout(timer);
+    c.removeEventListener("characteristicvaluechanged", changed);
+    device.removeEventListener("gattserverdisconnected", stop);
+  };
+  device.addEventListener("gattserverdisconnected", stop);
+  c.addEventListener("characteristicvaluechanged", changed);
+  const poll = async () => {
+    if (closed) return;
+    try {
+      deliver(await timed("Probe status read", c.readValue(), 8000));
+      if (!closed) timer = window.setTimeout(poll, 2000);
+    } catch (e) {
+      if (closed) return;
+      progress(String(e));
+      device.gatt?.disconnect();
+    }
+  };
+  try {
+    // Avoid the Android subscription stall by reading status directly.
+    if (c.properties.read) {
+      progress("Reading status");
+      const read = c.readValue().then(deliver, (e) => {
+        if (!closed) progress("Read failed (" + String(e) + ")");
+      });
+      await timed("Probe status read", Promise.race([read, first]), 8000);
+      if (closed) return;
+      if (previous) {
+        progress("Reading status every 2 seconds");
+        // Never queue another operation behind a pending Bluetooth read.
+        void timed("Probe status read", read, 8000).then(
+          () => {
+            if (!closed) timer = window.setTimeout(poll, 2000);
+          },
+          () => {
+            if (!closed) device.gatt?.disconnect();
+          },
+        );
+        return;
+      }
+    }
+    if (!c.properties.notify && !c.properties.indicate)
+      throw Error("No readable probe status or notifications");
+    progress("Subscribing");
+    await timed(
+      "Enable notifications",
+      Promise.race([first, c.startNotifications()]),
+    );
+    if (!previous && !closed) {
+      progress("Waiting for data");
+      await timed("First probe status", first, 15000);
+    }
+  } catch (e) {
+    stop();
+    throw e;
   }
 }
 export async function connectNano(
