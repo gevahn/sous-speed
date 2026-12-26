@@ -96,6 +96,8 @@ test("attach to a running bath with no setpoint or start command", async ({
             .textContent!.split("\n")
             .filter((s) => / TX 01 .. (03|0a|10) /.test(s)).length,
       );
+  // The details toggle event populates the diagnostics panel asynchronously.
+  await expect(page.locator("pre")).toContainText("Diagnostics");
   const before = await commands();
   expect(before).toBeGreaterThanOrEqual(2);
   await page.click("#holdStart");
