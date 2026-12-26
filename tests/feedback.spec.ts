@@ -1,0 +1,101 @@
+import { test, expect, type Page } from "@playwright/test";
+async function open(page: Page) {
+  await page.clock.install();
+  await page.goto("/?mock=1");
+  await page.setViewportSize({ width: 375, height: 812 });
+  await expect(page.locator("#ns")).toHaveText("Online");
+}
+async function start(page: Page) {
+  await page.click("[data-page=cook]");
+  await page.selectOption("#method", "Automatic");
+  await page.click("#begin");
+  await expect(page.locator("#state")).toHaveText("Running");
+  await expect(page.locator("#phase")).toHaveText("Preheat");
+}
+test("calibration and local history", async ({ page }) => {
+  await open(page);
+  await page.click("[data-page=cal]");
+  await page.check("#test0");
+  await page.fill("#notes", "test notes");
+  await page.reload();
+  await page.click("[data-page=cal]");
+  await expect(page.locator("#test0")).toBeChecked();
+  await expect(page.locator("#notes")).toHaveValue("test notes");
+  await page.fill("#name", "Pot A");
+  await page.click("#heat");
+  await expect(page.locator("#state")).toHaveText("Running");
+  await page.clock.runFor(160000);
+  await expect(page.locator("#cool")).toBeEnabled();
+  await page.click("#cool");
+  await page.clock.runFor(160000);
+  await expect(page.locator("#pots")).toContainText("Pot A");
+  await expect(page.locator("#state")).toHaveText("Idle");
+  await page.click("[data-page=logs]");
+  await expect(page.locator("#history")).toContainText("Pot A");
+});
+test("feedback reaches Hold and never reboosts", async ({ page }) => {
+  await open(page);
+  await start(page);
+  await page.clock.runFor(120000);
+  await page.click("#insert");
+  await page.clock.runFor(180000);
+  await expect(page.locator("#phase")).toHaveText("Hold");
+  await expect(page.locator("#read")).toHaveText("131.0°F");
+  await page.click("#finish");
+  await expect(page.locator("#state")).toHaveText("Idle");
+});
+test("reload restores target only", async ({ page }) => {
+  await open(page);
+  await start(page);
+  await page.reload();
+  await expect(page.locator("#resume")).toBeVisible();
+  await expect(page.locator("#state")).toHaveText("Idle");
+  await expect(page.locator("#read")).toHaveText("131.0°F");
+});
+test("probe dropout lowers target and pauses", async ({ page }) => {
+  await open(page);
+  await start(page);
+  await page.click("#probe");
+  await page.clock.runFor(32000);
+  await expect(page.locator("#alarm")).toContainText("probe");
+  await expect(page.locator("#phase")).toHaveText("Paused");
+  await expect(page.locator("#read")).toHaveText("131.0°F");
+});
+test("knob change suspends further writes", async ({ page }) => {
+  await open(page);
+  await start(page);
+  await page.click("#dial");
+  await expect(page.locator("#alarm")).toContainText("manually");
+  await page.click("#dismiss");
+  await page.clock.runFor(15000);
+  await expect(page.locator("#read")).toHaveText("129.2°F");
+  await expect(page.locator("#phase")).toHaveText("Paused");
+});
+test("backgrounding sends target and requires confirmation", async ({
+  page,
+}) => {
+  await open(page);
+  await start(page);
+  await page.evaluate(() => {
+    Object.defineProperty(document, "hidden", { value: true });
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await expect(page.locator("#alarm")).toContainText("hidden");
+  await expect(page.locator("#read")).toHaveText("131.0°F");
+  await expect(page.locator("#phase")).toHaveText("Paused");
+});
+test("shadow waits for a manual change", async ({ page }) => {
+  await open(page);
+  await page.click("[data-page=cook]");
+  await page.click("#begin");
+  await expect(page.locator("#state")).toHaveText("Idle");
+  await page.click("#dial");
+  await expect(page.locator("#state")).toHaveText("Running");
+  await page.clock.runFor(120000);
+  await page.click("#insert");
+  await page.clock.runFor(180000);
+  await expect(page.locator("#phase")).toHaveText("Hold");
+  await expect(page.locator("#read")).toHaveText("132.4°F");
+  await page.click("#finish");
+  await expect(page.locator("#state")).toHaveText("Running");
+});

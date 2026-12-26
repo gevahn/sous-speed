@@ -88,3 +88,21 @@ it("guards manual starts and verifies setpoint before starting", async () => {
   expect(commands.slice(-2)).toEqual([Cmd.Target, Cmd.Stop]);
   vi.unstubAllGlobals();
 });
+it("sends stop on water faults and blocks unsafe requests", async () => {
+  vi.stubGlobal("document", { hidden: false });
+  const cmds: Cmd[] = [];
+  const s = new Supervisor(
+    new NanoClient(async (cmd) => {
+      cmds.push(cmd);
+      return hex("0a 07 08 a8 04 10 00 18 00 0a 06 08 01 10 03 18 05");
+    }),
+  );
+  const cfg = { target: 55, boost: 15, cooling: 1 };
+  await expect(s.apply(65, true, cfg)).rejects.toThrow();
+  await expect(s.apply(56, false, cfg, true)).rejects.toThrow();
+  expect(cmds).toEqual([]);
+  await expect(s.apply(55, true, cfg)).rejects.toThrow();
+  expect(cmds).toEqual([Cmd.Sensors, Cmd.Stop]);
+  expect(s.fault).toBe(true);
+  vi.unstubAllGlobals();
+});

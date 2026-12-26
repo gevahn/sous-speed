@@ -70,5 +70,13 @@ export function simulator(log: Log) {
     log("RX", frame(cmd, data));
     return Uint8Array.from(data);
   };
-  return { advance, sample, ask };
+  return {
+    advance,
+    sample,
+    ask,
+    dial(c: number) {
+      target = Math.max(0, Math.round(10 * c));
+      running = true;
+    },
+  };
 }

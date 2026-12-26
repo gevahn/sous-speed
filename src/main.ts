@@ -1,15 +1,28 @@
 import { choose, connectNano, connectProbe } from "./ble/link";
 import { NanoClient } from "./ble/NanoClient";
-import { Supervisor } from "./control/Supervisor";
+import { Override, Supervisor } from "./control/Supervisor";
 import { probe } from "./protocol/probe";
 import { Cmd, celsius, fahrenheit, value } from "./protocol/nano";
 import { simulator } from "./sim/devices";
 import { plot } from "./chart";
 
+import { panes } from "./panes";
+import {
+  guard,
+  initial,
+  next,
+  slope,
+  valid,
+  type Setup,
+  type Stage,
+  type Point,
+} from "./control/Controller";
 const el = (id: string) => document.getElementById(id)!;
 const input = (id: string) => el(id) as HTMLInputElement;
 const show = (id: string, t: string) => (el(id).textContent = t);
 const mock = new URLSearchParams(location.search).get("mock") === "1";
+const ui = panes(mock);
+const field = ui.field;
 const lines: string[] = [],
   pre = document.querySelector("pre")!;
 let asyncCount = 0;
@@ -99,6 +112,7 @@ function render() {
       !!control?.fault ||
       (id === "start" && !!since);
   for (const id of ["stop", "halt"]) input(id).disabled = !control;
+  renderFlow();
   const gap = last ? (Date.now() - last) / 1000 : 0;
   show(
     "stats",
@@ -111,7 +125,7 @@ function render() {
   );
 }
 async function lock() {
-  if (!wake && !document.hidden && since)
+  if (!wake && !document.hidden && (since || job))
     try {
       wake = await navigator.wakeLock.request("screen");
       wake.onrelease = () => {
@@ -146,7 +160,9 @@ function sample(b: Uint8Array) {
       now = Date.now();
     if (last) longest = Math.max(longest, (now - last) / 1000);
     last = now;
-    if (!p.mode) core = p.t[p.core];
+    const plausible = valid(p.t[p.core], accepted, p.mode, p.prediction);
+    observe(p);
+    if (!p.mode && (!job || job.cal || plausible)) core = p.t[p.core];
     show(
       "sensor",
       p.low ? "Low battery" : p.mode ? "Mode " + p.mode : "· T" + (p.core + 1),
@@ -160,11 +176,15 @@ function sample(b: Uint8Array) {
 async function stop() {
   const c = control;
   if (!c || stopping) return;
+  const pending = job?.auto ? job.cfg : recover;
+  endSession("Stopped");
+  if (pending) persist(pending);
   stopping = true;
   render();
   try {
     await c.stop();
     if (control === c) {
+      persist(null);
       running(false);
       show("info", "Stop acknowledged. Confirm on the cooker.");
     }
@@ -185,7 +205,7 @@ async function fault(c: Supervisor) {
 }
 async function poll() {
   const c = control;
-  if (!c || reading || busy || stopping) return;
+  if (!c || reading || busy || stopping || restoring) return;
   reading = true;
   try {
     const n = c.nano;
@@ -199,23 +219,30 @@ async function poll() {
     await n.units();
     const t = await n.target();
     if (c !== control || busy || stopping) return;
-    if (actual !== undefined && Math.abs(t - actual) > 0.06)
+    if (actual !== undefined && Math.abs(t - actual) > 0.04) {
+      override();
       show(
         "info",
         "Setpoint changed on the Nano. Review before applying a new target.",
       );
+    }
     actual = t;
     water = r.water;
     bathAt = Date.now();
-    if (r.motor !== undefined) running(r.motor > 0);
+    if (r.motor !== undefined) {
+      if (!r.motor && since && job?.auto) pauseFlow("Motor stopped", false);
+      running(r.motor > 0);
+    }
     ready = true;
     badge(false, "Online");
+    if (recover && !busy) void restoreTarget();
   } catch (e) {
     if (c === control) {
       ready = false;
       badge(false, "Check");
       show("info", String(e));
-      if (since) warn(String(e));
+      if (job?.auto) pauseFlow(String(e), true);
+      else if (since) warn(String(e));
     }
   } finally {
     reading = false;
@@ -239,6 +266,7 @@ async function connect(
       connected = false;
       core = undefined;
     } else {
+      if (job) pauseFlow("Connection lost", false);
       control?.cancel();
       control = undefined;
       ready = false;
@@ -256,6 +284,11 @@ async function connect(
   }
   try {
     if (!mock) d ??= await choose(isProbe, input("all").checked);
+    if (!isProbe && d) {
+      if (recover && ui.get("device", "") !== d.id)
+        throw Error("Reconnect the original Nano. No writes sent.");
+      deviceId = d.id;
+    }
     d?.addEventListener("gattserverdisconnected", lost, { once: true });
     if (isProbe) {
       if (d)
@@ -269,14 +302,20 @@ async function connect(
       const ask = d
         ? await connectNano(d, log, (s) => {
             if (disconnected || !control) return;
-            if (s.alerts & 496) void fault(control);
-            if (s.alerts & 2048) {
+            if (s.alerts & 496) {
+              alerts = "Fault " + s.alerts;
+              void fault(control);
+              return;
+            }
+            if (s.alerts & 2048 && !(s.previous & 2048)) {
               control.cancel();
               control.nano.invalidate();
+              if (job?.auto) pauseFlow("Unit change", true);
               ready = false;
               render();
             }
             if (s.alerts & 2 && !(s.previous & 2)) running(true);
+            if (s.alerts & 8192 && job?.auto) pauseFlow("Timer expired", true);
             if (s.alerts & 8192)
               show("info", "Timer expired. Check cooker status.");
           })
@@ -290,7 +329,7 @@ async function connect(
     plot(f, water, core, actual);
     input(id).disabled = false;
     el(id).onclick = () => {
-      if (!isProbe && (since || busy || stopping)) {
+      if (!isProbe && (since || busy || stopping || job || restoring)) {
         warn("Stop the cooker before disconnecting.");
         return;
       }
@@ -419,11 +458,13 @@ el("save").onclick = () => {
 };
 pre.parentElement!.addEventListener("toggle", () => log("Diagnostics"));
 document.onvisibilitychange = () => {
-  if (document.hidden) control?.cancel();
-  else void lock();
+  if (document.hidden) {
+    control?.cancel();
+    if (job?.auto) pauseFlow("Page hidden", true);
+  } else void lock();
 };
 window.onbeforeunload = (e) => {
-  if (!mock && (since || busy || stopping)) e.preventDefault();
+  if (!mock && (since || busy || stopping || job)) e.preventDefault();
 };
 window.onresize = el("range").onchange = () => plot(f);
 show("mode", mock ? "Exit simulation" : "Try simulation");
@@ -434,6 +475,540 @@ show(
     ? "Simulation · No Bluetooth commands are sent."
     : "Close the Anova app before connecting. Use plain water only.",
 );
+type Job = {
+  cfg: Setup;
+  auto: boolean;
+  stage: Stage;
+  set: number;
+  start: number;
+  lastWrite: number;
+  lastStep: number;
+  points: Point[];
+  cal: string;
+  rate: number;
+};
+let job: Job | undefined;
+let recover = ui.get<Setup | null>("pending", null);
+let latest: ReturnType<typeof probe> | undefined,
+  accepted: number | undefined,
+  validAt = 0;
+let deviceId = "",
+  resumeTarget = ui.get<number | null>("resumeTarget", null);
+let sent: number | undefined,
+  alerts = "",
+  coolPoints: Point[] = [],
+  lastLogged = 0,
+  linkedAt = 0,
+  shadowAt = 0;
+let pauseReason = ui.get("paused", "");
+function persist(cfg: Setup | null) {
+  recover = cfg;
+  ui.save("pending", cfg);
+}
+function observe(p: ReturnType<typeof probe>) {
+  latest = p;
+  const v = p.t[p.core];
+  if (job && !job.cal && Date.now() - validAt >= 30000)
+    pauseFlow("No valid probe reading for 30 seconds", true);
+  if (valid(v, accepted, p.mode, p.prediction)) {
+    accepted = v;
+    validAt = Date.now();
+  } else if (!job && Date.now() - validAt > 30000) accepted = undefined;
+}
+function logRow(state: string) {
+  const t = latest && Date.now() - last < 10000 ? latest : undefined;
+  ui.row([
+    ...(t?.t ?? Array(8).fill("")),
+    t ? t.core + 1 : "",
+    water,
+    sent,
+    actual,
+    state,
+    alerts,
+    job?.set,
+  ]);
+  sent = undefined;
+  alerts = "";
+}
+function endSession(reason: string) {
+  if (job) {
+    if (
+      !job.auto &&
+      !job.cal &&
+      shadowAt &&
+      Date.now() - shadowAt >= 120000 &&
+      job.stage === "Hold"
+    )
+      ui.save("shadow", field("pot").value);
+    logRow(reason);
+    ui.end();
+    if (!since) void wake?.release();
+  }
+  job = undefined;
+  shadowAt = 0;
+  coolPoints = [];
+  persist(null);
+  pauseReason = "";
+  ui.save("paused", "");
+  ui.save("active", null);
+  show("eta", "—");
+  show("guide", reason);
+  renderFlow();
+}
+function override() {
+  if (job?.auto) {
+    pauseFlow(
+      "Nano setpoint changed manually. Confirm before continuing.",
+      false,
+    );
+    persist(null);
+    ui.save("active", null);
+  }
+}
+function pauseFlow(reason: string, lower: boolean) {
+  const j = job;
+  if (!j) return;
+  control?.cancel();
+  alerts = reason.replaceAll(",", " ");
+  logRow("Paused");
+  ui.end();
+  if (!since) void wake?.release();
+  job = undefined;
+  shadowAt = 0;
+  pauseReason = reason;
+  ui.save("paused", reason);
+  if (j.auto) {
+    target = j.cfg.target;
+    edit();
+    persist(j.cfg);
+    if (lower) void restoreTarget();
+  }
+  renderFlow();
+  warn(reason);
+}
+let restoring = false;
+async function restoreTarget() {
+  const cfg = recover,
+    c = control;
+  if (!cfg || !c || restoring || stopping || c.fault) return;
+  restoring = true;
+  try {
+    const t = await c.apply(cfg.target, false, cfg, true);
+    if (control === c && recover === cfg) {
+      actual = t;
+      persist(null);
+      ui.save("active", null);
+      show("info", "Final target restored. Check the Nano.");
+    }
+  } catch (e) {
+    if (recover) warn("Target restoration unconfirmed. " + String(e));
+  } finally {
+    restoring = false;
+    render();
+  }
+}
+function config(): Setup {
+  const name = field("pot").value;
+  return {
+    target,
+    boost: field("boost").valueAsNumber,
+    cooling: Object.hasOwn(ui.pots, name) ? ui.pots[name] : 0.3,
+  };
+}
+function eligible() {
+  return (
+    mock ||
+    (ui.complete() &&
+      !!field("pot").value &&
+      ui.get("shadow", "") === field("pot").value &&
+      field("review").checked)
+  );
+}
+function renderFlow() {
+  const j = job,
+    cfg = j?.cfg ?? config(),
+    pot = field("pot").value;
+  const auto = field("method").value === "Automatic";
+  const blocked = busy || stopping || restoring || !!recover;
+  const good = ready && !!control && !control.fault && !blocked;
+  const fresh =
+    connected && Date.now() - validAt < 10000 && accepted !== undefined;
+  const configured =
+    cfg.target >= 0 &&
+    cfg.target <= celsius(180) &&
+    cfg.boost >= 0 &&
+    cfg.boost <= 25 &&
+    field("litres").valueAsNumber >= 5 &&
+    field("litres").valueAsNumber <= 12;
+  const reason = !configured
+    ? "Check target, boost (0–25°F) and volume (5–12 L)."
+    : auto && !eligible()
+      ? "Complete hardware checks and notes, calibrate this pot, then review a shadow run through Hold (minimum two minutes)."
+      : !good
+        ? "Connect the Nano and wait for a verified reading."
+        : !fresh
+          ? "Connect and insert the probe. Waiting for a valid normal reading."
+          : auto && since
+            ? "Stop the current run before starting automatic control."
+            : "";
+  show(
+    "limits",
+    (pot ? cfg.cooling.toFixed(2) + " °F/min" : "Slow cooling assumed") +
+      " · Initial setpoint " +
+      temp(initial(cfg)) +
+      unit() +
+      ". " +
+      (!j ? reason : ""),
+  );
+  show("phase", j?.stage ?? (pauseReason ? "Paused" : "Idle"));
+  show("suggest", j ? temp(j.set) + unit() : "—");
+  show("begin", auto ? "Start automatic" : "Start shadow");
+  field("begin").disabled = !!reason;
+  field("begin").hidden = !!j;
+  field("dial").hidden = !mock || !j || !!j.cal;
+  field("dial").disabled = blocked;
+  field("insert").hidden = !j || !!j.cal || j.stage !== "Preheat";
+  field("insert").disabled =
+    !fresh || !good || water === undefined || water < (j?.set ?? 0) - 0.4;
+  field("finish").hidden = !j || !!j.cal;
+  show(
+    "finish",
+    j?.auto
+      ? "End session and stop"
+      : "End shadow · Nano stays under manual control",
+  );
+  for (const id of [
+    "method",
+    "pot",
+    "litres",
+    "boost",
+    "name",
+    "minus",
+    "plus",
+    "target",
+  ])
+    field(id).disabled = !!j || blocked;
+  if (j || blocked)
+    for (const id of ["apply", "start", "timer"]) field(id).disabled = true;
+  show(
+    "reviewHint",
+    ui.get("shadow", "") === pot && pot
+      ? "Review this pot’s shadow CSV under Logs and compare it with the model."
+      : "To enable review, select a calibrated pot in Cook and finish a shadow run through Hold with at least two minutes of tracking.",
+  );
+  field("heat").hidden = !!j?.cal;
+  field("heat").disabled =
+    !good ||
+    !!j ||
+    !!since ||
+    !field("name").value.trim() ||
+    (!mock && !ui.complete());
+  field("abort").hidden = !j?.cal;
+  field("cool").hidden = !j?.cal || j.stage !== "Preheat";
+  field("cool").disabled =
+    !good || water === undefined || water < celsius(144.5);
+  field("review").disabled =
+    !ui.complete() || !pot || ui.get("shadow", "") !== pot;
+  if (!j?.cal)
+    show(
+      "fit",
+      !mock && !ui.complete()
+        ? "Complete the checks and enter test notes to enable heating."
+        : !field("name").value.trim()
+          ? "Enter a name and connect an idle Nano."
+          : field("fit").textContent?.startsWith("Saved")
+            ? field("fit").textContent!
+            : "Ready when the cooker is connected and idle.",
+    );
+  if (!linkedAt && connected && ready) linkedAt = Date.now();
+  if (!connected || !ready) linkedAt = 0;
+  show(
+    "metrics",
+    "Together " +
+      (linkedAt ? Math.floor((Date.now() - linkedAt) / 60000) : 0) +
+      " min · Longest gap " +
+      Math.max(longest, last ? (Date.now() - last) / 1000 : 0).toFixed(1) +
+      " s · ASYNC packets " +
+      asyncCount,
+  );
+  field("resume").hidden = !pauseReason && !recover;
+  show(
+    "resume",
+    (pauseReason || "Interrupted session") +
+      (recover
+        ? " · Reconnect the same Nano to restore " +
+          temp(recover.target) +
+          unit() +
+          ". Check its physical controls."
+        : " · Control paused. Check the cooker. Resume at target only, or stop to reset."),
+  );
+  field("resumeButton").hidden =
+    !pauseReason ||
+    !!recover ||
+    resumeTarget === null ||
+    !eligible() ||
+    deviceId !== ui.get("device", "");
+  field("resumeButton").disabled = !good || !fresh;
+  if (j && !j.cal) {
+    let guide =
+      j.stage === "Preheat"
+        ? field("insert").disabled
+          ? "Preheating. Wait for bath and probe."
+          : "Bath ready. Add food and confirm below."
+        : j.stage === "Hold"
+          ? "Holding final setpoint. Monitor the core."
+          : "Tracking core temperature.";
+    show(
+      "dial",
+      j.auto ? "Simulate knob override" : "Set simulated Nano to suggestion",
+    );
+    if (!j.auto) guide = "Shadow only. Set the Nano manually. " + guide;
+    if (water !== undefined && water > j.set + 0.6 && j.stage !== "Preheat")
+      guide +=
+        " Add ice gradually, about " +
+        Math.round(
+          (1000 * field("litres").valueAsNumber * (water - j.set)) /
+            (80 + j.set),
+        ) +
+        " g total. Watch the water level.";
+    show("guide", guide);
+  }
+}
+async function write(j: Job, start = false) {
+  const c = control;
+  if (!c || j !== job || busy || stopping) return;
+  busy = true;
+  render();
+  try {
+    j.lastWrite = Date.now();
+    sent = j.set;
+    const t = await c.apply(
+      j.set,
+      start,
+      j.cfg,
+      false,
+      start ? undefined : actual,
+    );
+    if (job !== j || control !== c) return;
+    actual = t;
+    if (start) running(true);
+    logRow(j.stage);
+  } catch (e) {
+    if (j === job) {
+      if (e instanceof Override) override();
+      else pauseFlow(String(e), true);
+    }
+  } finally {
+    busy = false;
+    render();
+  }
+}
+function begin(cal = "", resume = false) {
+  if (job || recover || !control || busy || stopping || restoring || !ready)
+    return;
+  const auto = !!cal || resume || field("method").value === "Automatic";
+  if (!cal && auto && !eligible()) return;
+  if (cal && cal in Object.prototype) {
+    show("fit", "Choose another pot name");
+    return;
+  }
+  const cfg = cal
+    ? { target: celsius(130), boost: 15, cooling: 0.3 }
+    : config();
+  const set = resume ? cfg.target : cal ? celsius(145) : initial(cfg);
+  if (
+    !mock &&
+    auto &&
+    !confirm(
+      (resume
+        ? "Resume at final target only"
+        : cal
+          ? "Start supervised plain-water calibration"
+          : "Start automatic feedback control") +
+        "? Initial " +
+        temp(set) +
+        unit() +
+        ", final " +
+        temp(cfg.target) +
+        unit() +
+        ". Stay nearby. If the page closes, the Nano may keep heating.",
+    )
+  )
+    return;
+  if (!cal && (Date.now() - validAt >= 10000 || !connected)) return;
+  if (window.AudioContext) {
+    audio ??= new AudioContext();
+    void audio.resume();
+  }
+  pauseReason = "";
+  ui.save("paused", "");
+  const j: Job = {
+    auto,
+    cfg,
+    set,
+    start: Date.now(),
+    lastWrite: 0,
+    lastStep: 0,
+    stage: resume ? "Hold" : "Preheat",
+    cal,
+    points: [],
+    rate: 0,
+  };
+  job = j;
+  coolPoints = [];
+  shadowAt = 0;
+  if (auto) {
+    ui.save("active", cfg);
+    ui.save("device", deviceId);
+    ui.save("resumeTarget", cfg.target);
+    resumeTarget = cfg.target;
+  }
+  ui.start(
+    cal
+      ? "Calibration · " + cal
+      : (auto ? "Automatic" : "Shadow") + " · " + temp(cfg.target) + unit(),
+  );
+  if (cal)
+    show(
+      "fit",
+      "Heating to 145°F. When ready, tap Lower to start measurement.",
+    );
+  if (auto) void write(j, !since);
+  else {
+    logRow(j.stage);
+    void lock();
+  }
+  render();
+}
+function tick() {
+  const j = job;
+  if (!j) return;
+  const now = Date.now();
+  if (now - lastLogged >= 5000) {
+    lastLogged = now;
+    logRow(j.stage);
+  }
+  const issue = guard(
+    j.cal ? 0 : (now - validAt) / 1000,
+    j.stage === "Hold" ? 0 : (now - j.start) / 1000,
+    document.hidden,
+  );
+  if (issue || now - bathAt > 15000) {
+    pauseFlow(issue || "Bath readings stale", true);
+    return;
+  }
+  if (j.cal) {
+    if (
+      j.stage === "Hold" &&
+      water !== undefined &&
+      !busy &&
+      coolPoints.at(-1)?.[0] !== bathAt / 1000
+    ) {
+      coolPoints.push([bathAt / 1000, water]);
+      const rate = -slope(coolPoints) * 108;
+      show(
+        "fit",
+        "Cooling · " +
+          temp(water) +
+          unit() +
+          " · " +
+          coolPoints.length +
+          " samples · " +
+          rate.toFixed(2) +
+          " °F/min",
+      );
+      if (water <= celsius(131)) {
+        if (coolPoints.length >= 8 && rate > 0 && Number.isFinite(rate)) {
+          ui.record(j.cal, rate);
+          show("fit", "Saved " + rate.toFixed(2) + " °F/min for " + j.cal);
+        } else warn("Insufficient cooldown measurements. Repeat the test.");
+        void stop();
+      }
+    }
+    return;
+  }
+  if (
+    j.stage === "Preheat" ||
+    now - j.lastStep < 10000 ||
+    busy ||
+    reading ||
+    accepted === undefined ||
+    now - validAt > 10000
+  )
+    return;
+  j.lastStep = now;
+  j.points.push([now / 1000, accepted]);
+  j.points = j.points.filter((p) => p[0] >= now / 1000 - 120);
+  j.rate = slope(j.points);
+  show(
+    "eta",
+    j.points.length >= 4 && j.rate > 0.0001 && accepted < j.cfg.target
+      ? "~" + Math.ceil((j.cfg.target - accepted) / j.rate / 60) + " min"
+      : "—",
+  );
+  const step = next(j.cfg, j.stage, j.set, accepted, j.rate);
+  const change =
+    j.set - step.set >= 0.5 / 1.8 ||
+    (step.stage === "Hold" && j.set !== j.cfg.target);
+  if (change && j.auto && now - j.lastWrite < 10000) return;
+  j.stage = step.stage;
+  if (change) {
+    j.set = step.set;
+    if (j.auto) void write(j);
+  }
+  renderFlow();
+}
+function setupFlow() {
+  field("resume").insertAdjacentHTML(
+    "afterend",
+    '<button id="resumeButton" hidden>Resume at target</button>',
+  );
+  const prior = ui.get<Setup | null>("active", null);
+  if (prior) {
+    target = prior.target;
+    persist(prior);
+    pauseReason = "Interrupted session";
+    field("method").value = "Automatic";
+    ui.tab("cook");
+  }
+  field("resumeButton").onclick = () => {
+    if (resumeTarget !== null) {
+      target = resumeTarget;
+      edit();
+      field("method").value = "Automatic";
+      begin("", true);
+    }
+  };
+  field("dial").onclick = () => {
+    if (mock && job) {
+      sim.dial(job.auto ? job.cfg.target - 1 : job.set);
+      void poll();
+    }
+  };
+  field("begin").onclick = () => begin();
+  field("heat").onclick = () => begin(field("name").value.trim());
+  field("cool").onclick = () => {
+    if (job?.cal) {
+      job.stage = "Hold";
+      job.set = job.cfg.target;
+      void write(job);
+    }
+  };
+  field("abort").onclick = () => void stop();
+  field("finish").onclick = () =>
+    job?.auto ? void stop() : endSession("Shadow ended");
+  field("insert").onclick = () => {
+    if (job) {
+      job.stage = "Boost";
+      shadowAt = Date.now();
+      tick();
+    }
+  };
+  document.addEventListener("input", renderFlow);
+  document.addEventListener("change", renderFlow);
+}
+
+setupFlow();
 resetButton(true);
 resetButton(false);
 edit();
@@ -462,4 +1037,5 @@ setInterval(() => {
   render();
   plot(f, water, core, actual);
 }, 1000);
+setInterval(tick, 1000);
 setInterval(() => void poll(), mock ? 1000 : 5000);

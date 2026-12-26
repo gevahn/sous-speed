@@ -4,7 +4,7 @@ A local web app that cooks sous vide faster by running the bath hot while the fo
 
 **Audience:** the coding agent that will build this, and the owner who will run the hardware tests.
 
-**Status:** Manual water-test prototype. Hardware verification pending. Automatic feedback control remains disabled. The wire formats below come from published sources. Nothing here has been run against the owner's hardware, and the control parameters have not been simulated. See [Unverified assumptions](#12-unverified-assumptions).
+**Status:** Feedback prototype deployed for supervised testing. Hardware verification pending. Real automatic operation requires the locally recorded checks, pot calibration and shadow review. The original milestones below describe the intended validation sequence. The wire formats below come from published sources. Nothing here has been run against the owner's hardware, and the control parameters have not been simulated. See [Unverified assumptions](#12-unverified-assumptions).
 
 ## 1. Summary
 
@@ -350,3 +350,19 @@ Enable automatic setpoints behind a clear Start confirmation.
 | [combustion-inc/combustion-android-ble](https://github.com/combustion-inc/combustion-android-ble) | Byte order, probe test vector | MIT |
 | [Chrome Web Bluetooth guide](https://developer.chrome.com/docs/capabilities/bluetooth) | Browser constraints | |
 | [Chris Young, "SOUS SPEED"](https://www.youtube.com/watch?v=GapkjSTx3Ao) | The original manual technique | |
+
+## 14. Model results and current implementation
+
+Run npm run sweep for the full [864-case table](sweep.csv). These are simulation results only. No physical validation has been reported.
+
+| Slab thickness | Mean constant bath minutes | Mean feedback minutes | Max core °C | Max near-surface °C |
+| --- | ---: | ---: | ---: | ---: |
+| 1 in | 47.60 | 42.99 | 55.00 | 55.00 |
+| 1.5 in | 99.88 | 87.05 | 55.00 | 55.05 |
+| 2 in | 171.26 | 158.04 | 54.98 | 55.48 |
+
+Arrival is 1°F below a 55°C target. Both baths start preheated. The time comparison excludes initial heating. The model integrates for four hours in one-second steps using a symmetric half-slab, 0.04 m² total contact area, the section 6 thermal constants and a 750 W limited ideal heater with no firmware lag. The near-surface value uses the grid point nearest 5 mm. Sensors sample every five seconds with deterministic ±0.04°C noise. Placement and dropout scenarios are centered with no gap, offset by one quarter of the half-thickness with a 5 s gap, centered with a 30 s gap and offset with a 120 s gap. Gaps begin at five minutes. Long gaps force target. Results assume the fallback command succeeds.
+
+The tested controller uses gain 0.65, lead of 180 + 60 / cooling seconds and an initial boost limited to five minutes of passive cooling. Cooling in °F/min is bounded to 0.3–1.5 for the initial cap. Thus the tested user maxima of 10, 15 and 25°F all produce the same effective cap for a given rate. The 90 minute limit includes preheat in the app. The model measures from immersion. All simulated core peaks met the 1°F limit in this sweep. Other targets, real heater dynamics, probe placement and dropped commands remain unverified.
+
+Calibration is a supervised water-only Nano test. Shadow mode never sends an automatic correction. During automatic feedback the supervisor can request a return to target but cannot ensure delivery after a disconnect, phone failure or browser suspension. User-entered checks are attestations, not independent hardware verification.
