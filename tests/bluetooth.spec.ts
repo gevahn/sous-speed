@@ -3,6 +3,7 @@ import { frame, integer, Cmd } from "../src/protocol/nano";
 test("physical transport shows a candidate water reading but locks writes until matched", async ({
   page,
 }) => {
+  await page.clock.install();
   const water = [...integer(13230), 16, 4, 24, 0];
   const replies = {
     7: [...frame(Cmd.Units, integer(1))],
@@ -14,8 +15,13 @@ test("physical transport shows a candidate water reading but locks writes until 
       value: new DataView(new ArrayBuffer(0)),
       startNotifications: async () => {},
     });
+    let dropFirstSensorReply = true;
     const tx = {
       writeValueWithResponse: async (bytes: Uint8Array) => {
+        if (bytes[2] === 5 && dropFirstSensorReply) {
+          dropFirstSensorReply = false;
+          return;
+        }
         const payload = data[bytes[2]];
         if (!payload) throw Error("Unexpected command");
         rx.value = new DataView(Uint8Array.from(payload).buffer);
@@ -44,6 +50,7 @@ test("physical transport shows a candidate water reading but locks writes until 
   }, replies);
   await page.goto("/");
   await page.click("#nano");
+  await page.clock.runFor(5200);
   await expect(page.locator("#water")).toHaveText("132.3°F");
   await expect(page.locator("#read")).toHaveText("140.0°F");
   await expect(page.locator("#apply")).toBeDisabled();
@@ -51,6 +58,9 @@ test("physical transport shows a candidate water reading but locks writes until 
   await expect(page.locator("#ns")).toHaveText("Online");
   await expect(page.locator("#apply")).toBeEnabled();
   await page.click("#diagLink");
+  await expect(page.locator("pre")).toContainText(
+    "Nano Sensors recovered after retry",
+  );
   await expect(page.locator("pre")).toContainText(
     "Water sensor scale confirmed",
   );

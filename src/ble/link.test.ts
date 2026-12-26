@@ -1,0 +1,101 @@
+import { afterEach, expect, it, vi } from "vitest";
+import { Cmd, frame, integer } from "../protocol/nano";
+import { connectNano } from "./link";
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+async function setup(stuck = false) {
+  vi.useFakeTimers();
+  vi.stubGlobal("window", globalThis);
+  const channel = () =>
+    Object.assign(new EventTarget(), {
+      startNotifications: async () => {},
+      value: new DataView(new ArrayBuffer(0)),
+    });
+  const rx = channel(),
+    alerts = channel();
+  const sent: number[] = [];
+  const tx = {
+    writeValueWithResponse: async (bytes: Uint8Array) => {
+      sent.push(bytes[2]);
+      if (stuck) await new Promise(() => {});
+    },
+  };
+  const service = {
+    getCharacteristic: async (id: string) =>
+      id.startsWith("0e140001") ? tx : id.startsWith("0e140002") ? rx : alerts,
+  };
+  const disconnect = vi.fn();
+  const device = Object.assign(new EventTarget(), {
+    gatt: {
+      connect: async () => ({ getPrimaryService: async () => service }),
+      disconnect,
+    },
+  });
+  const log = vi.fn();
+  const ask = await connectNano(
+    device as unknown as BluetoothDevice,
+    log,
+    () => {},
+  );
+  function reply(cmd: Cmd, partial = false) {
+    const data = frame(cmd, integer(1));
+    rx.value = new DataView((partial ? data.slice(0, 2) : data).buffer);
+    rx.dispatchEvent(new Event("characteristicvaluechanged"));
+  }
+  return { ask, sent, disconnect, reply, log };
+}
+it("retries an incomplete sensor response once, then ignores a late duplicate during the next command", async () => {
+  const { ask, sent, reply, disconnect } = await setup();
+  const sensor = ask(Cmd.Sensors);
+  const units = ask(Cmd.Units);
+  await vi.advanceTimersByTimeAsync(4000);
+  reply(Cmd.Sensors, true);
+  expect(sent).toEqual([Cmd.Sensors]);
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(sent).toEqual([Cmd.Sensors, Cmd.Sensors]);
+  reply(Cmd.Sensors);
+  await sensor;
+  await vi.advanceTimersByTimeAsync(0);
+  reply(Cmd.Sensors);
+  reply(Cmd.Units);
+  expect(await units).toEqual(Uint8Array.from(integer(1)));
+  expect(disconnect).not.toHaveBeenCalled();
+});
+it.each([1000, 5500])(
+  "Stop interrupts the pending sensor response at %i ms",
+  async (delay) => {
+    const { ask, sent, reply, disconnect } = await setup();
+    const sensor = ask(Cmd.Sensors).catch(String);
+    await vi.advanceTimersByTimeAsync(delay);
+    const stop = ask(Cmd.Stop);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(sent.at(-1)).toBe(Cmd.Stop);
+    reply(Cmd.Stop);
+    await stop;
+    expect(await sensor).toContain("cancelled for Stop");
+    await vi.advanceTimersByTimeAsync(10000);
+    expect(sent.at(-1)).toBe(Cmd.Stop);
+    expect(disconnect).not.toHaveBeenCalled();
+  },
+);
+it.each([
+  [Cmd.Sensors, false, 2],
+  [Cmd.Sensors, true, 1],
+  [Cmd.Start, false, 1],
+  [Cmd.Set, false, 1],
+  [Cmd.Timer, false, 1],
+  [Cmd.Stop, false, 1],
+] as const)(
+  "keeps the ten second deadline for command %i with stalled write %s",
+  async (cmd, stuck, count) => {
+    const { ask, sent, disconnect } = await setup(stuck);
+    const result = ask(cmd).catch(String);
+    await vi.advanceTimersByTimeAsync(10000);
+    expect(await result).toContain("timed out");
+    expect(sent).toEqual(Array(count).fill(cmd));
+    expect(disconnect).toHaveBeenCalledTimes(1);
+  },
+);

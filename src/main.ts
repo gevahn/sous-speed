@@ -1,4 +1,9 @@
-import { choose, connectNano, connectProbe } from "./ble/link";
+import {
+  choose,
+  connectNano,
+  connectProbe,
+  SensorReadCancelled,
+} from "./ble/link";
 import { NanoClient } from "./ble/NanoClient";
 import { Override, Supervisor } from "./control/Supervisor";
 import { probe } from "./protocol/probe";
@@ -289,7 +294,7 @@ async function poll() {
     progress(false, "");
     if (recover && !busy) void restoreTarget();
   } catch (e) {
-    if (c === control) {
+    if (c === control && !(e instanceof SensorReadCancelled)) {
       ready = false;
       actual = undefined;
       badge(false, "Check");

@@ -1,5 +1,6 @@
 import { Frames } from "../protocol/cobs";
 import { Cmd, frame, integer, status } from "../protocol/nano";
+export class SensorReadCancelled extends Error {}
 export type Log = (channel: string, b: Uint8Array) => void;
 export type Request = (cmd: Cmd, arg?: number) => Promise<Uint8Array>;
 const nano = (i: number) => "0e14000" + i + "-0af1-4582-a242-773e63054c68";
@@ -211,9 +212,20 @@ export async function connectNano(
     }
   });
   let queue = Promise.resolve();
+  let interruptRead: (() => void) | undefined;
+  let stopsQueued = 0;
+  const interrupted = new SensorReadCancelled("Sensor read cancelled for Stop");
   return (cmd, arg) => {
+    if (cmd === Cmd.Stop) {
+      stopsQueued++;
+      interruptRead?.();
+    }
     const result = queue.then(async () => {
+      if (cmd === Cmd.Stop) stopsQueued--;
       if (closed) throw Error("Connection lost");
+      if (cmd === Cmd.Sensors && stopsQueued) throw interrupted;
+      let retryTimer: number | undefined;
+      let retry = false;
       rx.data = [];
       const packet = frame(cmd, arg === undefined ? [] : integer(arg));
 
@@ -221,10 +233,15 @@ export async function connectNano(
         const response = new Promise<Uint8Array>((resolve, reject) => {
           abort = reject;
 
-          pending = (b) =>
-            b[0] === 0 && b[1] === cmd
-              ? resolve(b.slice(2))
-              : reject(Error("Command ID mismatch"));
+          pending = (b) => {
+            // A second sensor reply may arrive during a subsequent command.
+            if (cmd !== Cmd.Sensors && b[0] === 0 && b[1] === Cmd.Sensors) {
+              log("Nano Sensors late reply ignored", b);
+              return;
+            }
+            if (b[0] === 0 && b[1] === cmd) resolve(b.slice(2));
+            else reject(Error("Command ID mismatch"));
+          };
         });
         const write = async () => {
           if (cmd === Cmd.Stop || cmd === Cmd.Start || cmd === Cmd.Timer)
@@ -240,19 +257,44 @@ export async function connectNano(
             await tx.writeValueWithResponse(part);
           }
         };
-        return (
-          await timed(
-            "Nano " + Cmd[cmd],
-            Promise.all([response, write()]),
-            10000,
-          )
-        )[0];
+        const send = async () => {
+          await write();
+          if (cmd !== Cmd.Sensors || closed) return;
+          // Only retry an acknowledged request with a missing response.
+          // Never overlap Bluetooth writes or extend the original deadline.
+          interruptRead = () => abort?.(interrupted);
+          if (stopsQueued) return interruptRead();
+          const missing = await Promise.race([
+            response.then(() => false),
+            new Promise<boolean>((resolve) => {
+              retryTimer = window.setTimeout(() => resolve(true), 5000);
+            }),
+          ]);
+          if (!missing || closed || stopsQueued) return;
+          retry = true;
+          rx.data = [];
+          log("Nano Sensors retry 1/1 · no complete reply", new Uint8Array());
+          interruptRead = undefined;
+          await write();
+          interruptRead = () => abort?.(interrupted);
+          if (stopsQueued) interruptRead();
+        };
+        const [reply] = await timed(
+          "Nano " + Cmd[cmd],
+          Promise.all([response, send()]),
+          10000,
+        );
+        if (retry) log("Nano Sensors recovered after retry", new Uint8Array());
+        return reply;
       } catch (e) {
+        if (e === interrupted) throw e;
         closed = true;
         log("Nano " + Cmd[cmd] + " failed: " + String(e), new Uint8Array());
         device.gatt?.disconnect();
         throw e;
       } finally {
+        clearTimeout(retryTimer);
+        interruptRead = undefined;
         pending = abort = undefined;
       }
     });
