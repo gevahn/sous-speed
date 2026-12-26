@@ -71,6 +71,9 @@ for (const mode of [
   "fallback",
   "stall",
   "recover",
+  "slowRead",
+  "notifyAfterTimeout",
+  "notifyOnly",
   "pollTimeout",
 ])
   test("probe after device selection: " + mode, async ({ page }) => {
@@ -85,7 +88,11 @@ for (const mode of [
         properties: { read: true, notify: true },
         value: view,
         startNotifications: async () => {
-          if (mode === "fallback") {
+          if (
+            mode === "fallback" ||
+            (mode === "notifyOnly" && reads === 0 && attempts === 1) ||
+            (mode === "notifyAfterTimeout" && attempts === 3 && reads === 2)
+          ) {
             setTimeout(
               () => ch.dispatchEvent(new Event("characteristicvaluechanged")),
               10,
@@ -97,6 +104,10 @@ for (const mode of [
         readValue: async () => {
           reads++;
           if (mode === "recover" && attempts === 2) return view;
+          if (mode === "slowRead" && attempts === 2)
+            return new Promise((resolve) =>
+              setTimeout(() => resolve(view), 11000),
+            );
           if (mode === "pollTimeout") {
             if (reads === 1 || reads === 3) return view;
             if (reads >= 4) {
@@ -144,15 +155,29 @@ for (const mode of [
       });
     }, mode);
     await page.goto("/");
+    if (mode === "notifyOnly") {
+      await page.click("#diagLink");
+      await page.check("#notifyProbe");
+    }
     await page.click("#probe");
     if (mode === "stall") {
-      await page.clock.runFor(18000);
+      await page.clock.runFor(39000);
       await expect(page.locator("#pProgress")).toContainText("timed out");
       await expect(page.locator("#probe")).toBeEnabled();
+    } else if (mode === "notifyAfterTimeout" || mode === "slowRead") {
+      await page.clock.runFor(mode === "slowRead" ? 22000 : 27000);
+      await expect(page.locator("#ps")).toHaveText("Online");
+      await expect(page.locator("#core")).toHaveText("68.0°F");
+      await page.click("#diagLink");
+      await expect(page.locator("pre")).toContainText(
+        mode === "slowRead"
+          ? "Reading status every 2 seconds"
+          : "Receiving probe notifications",
+      );
     } else if (mode === "recover") {
       await page.clock.runFor(8300);
       await expect(page.locator("#ps")).toHaveText("Retrying");
-      await page.clock.runFor(1200);
+      await page.clock.runFor(2200);
       await expect(page.locator("#ps")).toHaveText("Online");
       await expect(page.locator("#core")).toHaveText("68.0°F");
     } else if (mode === "pollTimeout") {

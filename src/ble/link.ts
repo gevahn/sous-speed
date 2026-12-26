@@ -69,11 +69,13 @@ async function subscribe(
   );
   await timed("Enable notifications", c.startNotifications());
 }
+export type ProbeAttempt = "direct" | "retry" | "notify";
 export async function connectProbe(
   device: BluetoothDevice,
   receive: (b: Uint8Array) => void,
   progress: Progress = () => {},
   reconnect: () => void = () => {},
+  attempt: ProbeAttempt = "direct",
 ) {
   const s = await service(device, probe(0), progress).catch((e) => {
     if (e.name === "NotFoundError")
@@ -142,12 +144,17 @@ export async function connectProbe(
   };
   try {
     // Avoid the Android subscription stall by reading status directly.
-    if (c.properties.read) {
-      progress("Reading status");
+    if (c.properties.read && attempt !== "notify") {
+      const timeout = attempt === "retry" ? 15000 : 8000;
+      progress(
+        attempt === "retry"
+          ? "Retrying direct read · up to 15 s"
+          : "Reading status",
+      );
       const read = c.readValue().then(deliver, (e) => {
         if (!closed) progress("Read failed (" + String(e) + ")");
       });
-      await timed("Probe status read", Promise.race([read, first]), 8000);
+      await timed("Probe status read", Promise.race([read, first]), timeout);
       if (closed) return;
       if (previous) {
         progress("Reading status every 2 seconds");
@@ -160,15 +167,16 @@ export async function connectProbe(
     }
     if (!c.properties.notify && !c.properties.indicate)
       throw Error("No readable probe status or notifications");
-    progress("Subscribing");
+    progress("Enabling probe notifications");
     await timed(
       "Enable notifications",
       Promise.race([first, c.startNotifications()]),
     );
     if (!previous && !closed) {
-      progress("Waiting for data");
+      progress("Waiting for first probe notification");
       await timed("First probe status", first, 15000);
     }
+    if (!closed) progress("Receiving probe notifications");
   } catch (e) {
     stop();
     throw e;

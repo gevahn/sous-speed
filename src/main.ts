@@ -1,6 +1,7 @@
 import {
   choose,
   BluetoothTimeout,
+  type ProbeAttempt,
   connectNano,
   connectProbe,
   SensorReadCancelled,
@@ -315,12 +316,18 @@ async function connect(
   known?: BluetoothDevice,
   delay = 1000,
   confirmedScale?: NanoClient["bathScale"],
-  firstReadRetry = false,
+  attempt: ProbeAttempt = isProbe && input("notifyProbe").checked
+    ? "notify"
+    : "direct",
 ) {
   const id = isProbe ? "probe" : "nano";
   input(id).disabled = true;
   badge(isProbe, "Pairing");
   progress(isProbe, known ? "Reconnecting" : "Select device");
+  if (isProbe) {
+    log("Probe connection mode · " + attempt);
+    if (!known) input("notifyProbe").checked = false;
+  }
   let d = known,
     disconnected = false;
   const stage = (s: string) => {
@@ -359,7 +366,13 @@ async function connect(
     render();
     setTimeout(
       () =>
-        void connect(isProbe, d, Math.min(30000, delay * 2), confirmedScale),
+        void connect(
+          isProbe,
+          d,
+          Math.min(30000, delay * 2),
+          confirmedScale,
+          attempt === "notify" ? "notify" : "direct",
+        ),
       delay,
     );
   }
@@ -399,6 +412,7 @@ async function connect(
           },
           stage,
           lost,
+          attempt,
         );
       else sample(sim.sample());
       if (disconnected) return;
@@ -494,16 +508,25 @@ async function connect(
       isProbe &&
       e instanceof BluetoothTimeout &&
       e.stage === "Probe status read";
-    if (readTimeout && d && !known) {
+    if (readTimeout && d && attempt !== "notify") {
       // Web Bluetooth cannot cancel an outstanding read. Start over on a
       // fresh connection to the selected probe, without reopening the picker.
       disconnected = true;
       badge(true, "Retrying");
-      progress(true, "Status read timed out · reconnecting once");
-      setTimeout(() => void connect(true, d, 1000, undefined, true), 1000);
+      const next = known ? "notify" : "retry";
+      progress(
+        true,
+        next === "notify"
+          ? "Direct reads timed out · trying notifications"
+          : "Status read timed out · reconnecting for a longer read",
+      );
+      setTimeout(
+        () => void connect(true, d, 1000, undefined, next),
+        next === "retry" ? 2000 : 1000,
+      );
       return;
     }
-    const retrying = known && !firstReadRetry && !readTimeout;
+    const retrying = known && attempt === "direct" && !readTimeout;
     if (retrying) lost();
     else if (!disconnected) {
       disconnected = true;
@@ -511,7 +534,11 @@ async function connect(
     }
     progress(
       isProbe,
-      String(e) + (retrying ? " · retrying" : " · tap Connect to retry"),
+      attempt === "notify"
+        ? "Probe notifications failed · " +
+            String(e) +
+            ". Move the phone close to the probe, close other thermometer apps and tap Connect."
+        : String(e) + (retrying ? " · retrying" : " · tap Connect to retry"),
     );
     show("info", String(e));
   }
