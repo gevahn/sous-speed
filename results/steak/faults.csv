@@ -1,0 +1,16 @@
+case,method,lossW,capDeltaF,unit,angle,offset,alpha,noiseC,bias,seed,heaterMode,gapS,predictionBiasC,lossScale,firstDescentMin,holdMin,at129Min,at130Min,peakF,quarterInchPeakF,maxFitErrorF,fallback,goal
+gap,planner,375,12,C,30,1,1.3e-7,0.035,0.003,0,0,5,0,1,38.000,59.000,54.017,58.883,130.315,131.453,0.490,,true
+gap,planner,375,12,C,30,1,1.3e-7,0.035,0.003,0,0,30,0,1,10.417,10.417,102.433,,129.918,129.919,0.490,dropout,false
+gap,planner,375,12,C,30,1,1.3e-7,0.035,0.003,0,0,120,0,1,10.417,10.417,102.433,,129.918,129.919,0.490,dropout,false
+heater,planner,375,12,C,30,1,1.3e-7,0.035,0.003,0,1,0,0,1,38.000,59.000,54.017,58.883,130.315,131.453,0.490,,true
+heater,planner,375,12,C,30,1,1.3e-7,0.035,0.003,0,2,0,0,1,38.000,59.000,54.017,58.883,130.316,131.454,0.490,,true
+probe disagreement,planner,375,12,C,30,1,1.3e-7,0.035,0.003,0,0,0,-2,1,2.000,2.000,104.567,,129.918,129.919,0.490,Probe estimates disagree. Check the probe angle.,false
+probe disagreement,planner,375,12,C,30,1,1.3e-7,0.035,0.003,0,0,0,2,1,2.000,2.000,104.567,,129.918,129.919,0.490,Probe estimates disagree. Check the probe angle.,false
+short tip,planner,375,12,C,30,-0.7,1.3e-7,0.035,0.003,0,0,0,0,1,1.500,3.000,104.517,,129.918,129.919,0.612,Center estimate uncertain. Check the probe angle.,false
+short tip,planner,375,12,C,30,-1.5,1.3e-7,0.035,0.003,0,0,0,0,1,1.500,3.000,104.517,,129.918,129.919,0.638,Center estimate uncertain. Check the probe angle.,false
+angle,planner,375,12,C,10,1,1.3e-7,0.035,0.003,0,0,0,0,1,38.000,59.000,54.017,58.883,130.315,131.453,0.443,,true
+angle,planner,375,12,C,16,1,1.3e-7,0.035,0.003,0,0,0,0,1,38.000,59.000,54.017,58.883,130.315,131.453,0.460,,true
+angle,planner,375,12,C,50,1,1.3e-7,0.035,0.003,0,0,0,0,1,38.000,59.000,54.017,58.883,130.315,131.453,0.423,,true
+weaker cooling,planner,375,12,C,30,1,1.3e-7,0.035,0.003,0,0,0,0,0.5,38.000,53.667,53.700,57.633,130.772,131.702,0.490,Bath is lagging the ramp. Check the fan and add ice gradually.,true
+weaker cooling,planner,375,12,C,30,1,1.3e-7,0.035,0.003,0,0,0,0,0.75,38.000,59.000,53.967,58.750,130.337,131.472,0.490,,true
+heat conduction,planner,375,12,C,30,1,1.3e-7,0.035,0.03,0,0,0,0,1,38.000,59.000,54.017,58.883,130.315,131.453,3.054,,true

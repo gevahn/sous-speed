@@ -126,3 +126,23 @@ test("constant reference logs depth data without sending heat commands", async (
   await page.click("[data-page=logs]");
   await expect(page.locator("#history")).toContainText("Constant reference");
 });
+test("steak preset selects the planner setup and requires a matching live calibration", async ({
+  page,
+}) => {
+  await open(page);
+  await page.click("[data-page=cook]");
+  await page.selectOption("#preset", "steak");
+  await expect(page.locator("#target")).toHaveValue("130.0");
+  await expect(page.locator("#thickness")).toHaveValue("1.5");
+  await expect(page.locator("#litres")).toHaveValue("10");
+  await expect(page.locator("#limits")).toContainText("141.3°F");
+  await page.click("#begin");
+  await expect(page.locator("#suggest")).toHaveText("141.3°F");
+  await expect(page.locator("#state")).toHaveText("Idle");
+  await page.click("#finish");
+  await page.goto("/");
+  await page.click("[data-page=cook]");
+  await page.selectOption("#preset", "steak");
+  await expect(page.locator("#begin")).toBeDisabled();
+  await expect(page.locator("#limits")).toContainText("Calibrate a 10 L");
+});

@@ -21,7 +21,7 @@ export function panes(mock: boolean) {
 <article class="pane" id="cook" hidden>
 <div class="row">Feedback control <small id="phase">Idle</small></div>
 <p>Set the final target in Cooker controls. Shadow suggests changes for you to apply on the Nano. Automatic sends them directly.</p>
-<div class="fields"><label>Mode<select id="method"><option>Shadow</option><option>Planner shadow</option><option>Automatic</option><option>Constant reference</option></select></label>
+<label>Cook profile<select id="preset"><option value="standard">Custom</option><option value="steak">1½-inch steak · 10 L with fan</option></select></label><p id="steakInfo" hidden></p><div class="fields"><label>Mode<select id="method"><option>Shadow</option><option>Planner shadow</option><option>Automatic</option><option>Constant reference</option></select></label>
 <label>Evenness ↔ Speed<input id="boost" type="range" min="8" max="18" step="1" value="10"></label>
 <label>Pot<select id="pot"></select></label>
 <label>Water (L)<input id="litres" type="number" min="6" max="12" value="10"></label><label>Thickness (in, optional)<input type="number" min="0.6" max="2.9" step="0.1" id="thickness" placeholder="Auto"></label></div>
@@ -78,6 +78,7 @@ export function panes(mock: boolean) {
   function update() {
     save("notes", field("notes").value);
     save("review", field("review").checked);
+    save("reviewFor", field("review").checked ? get("shadow", "") : "");
   }
   field("notes").value = get("notes", "");
   field("notes").oninput = update;
@@ -129,6 +130,7 @@ export function panes(mock: boolean) {
   function record(name: string, rate: Bath) {
     if (!name || name in Object.prototype) throw Error("Choose another name");
     save("shadow", "");
+    save("reviewFor", "");
     pots[name] = rate;
     save("selected2", name);
     save("baths2", pots);

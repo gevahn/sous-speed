@@ -6,7 +6,10 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build && node offline.mjs",
     "sweep": "tsx sweep.ts",
-    "replay": "tsx replay.ts"
+    "replay": "tsx replay.ts",
+    "benchmark": "tsx steak.ts",
+    "faults": "tsx steak.ts --faults",
+    "stress": "tsx sweep.ts --stress"
   },
   "keywords": [],
   "author": "",

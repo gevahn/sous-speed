@@ -50,12 +50,14 @@ export function update(
     state.disagree = state.disagree < 0 ? t : state.disagree;
   else state.disagree = -1;
   const issue =
-    phase === "Hold"
-      ? ""
-      : qualityIssue(
-          state.bad < 0 ? 0 : t - state.bad,
-          state.disagree < 0 ? 0 : t - state.disagree,
-        );
+    phase === "Ride down" && row.bath - set > 1 / 1.8
+      ? "Bath is lagging the ramp. Check the fan and add ice gradually."
+      : phase === "Hold"
+        ? ""
+        : qualityIssue(
+            state.bad < 0 ? 0 : t - state.bad,
+            state.disagree < 0 ? 0 : t - state.disagree,
+          );
   if (issue || phase === "Hold")
     return { issue, phase: "Hold" as Phase, set: cfg.target };
   const projected = core + 300 * slope(state.points);

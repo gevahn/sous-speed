@@ -544,3 +544,33 @@ The sweep covers 324 configurations per method, a 55°C target, 4 or 21°C initi
 Calibration combines ASYNC observations with the connectivity interval and separates ice and warm samples. All nine steps have evidence stored locally against the selected device pair. The comparison tolerance of 1°C, 60-second bag interval, and ramp screening thresholds of 0.5°F between samples and 1°F lag are provisional. Check the actual motor and display. Sampled status cannot exclude brief stops between polls. The 35°C bench test is a low-temperature screen and does not establish ramp tracking at cooking temperatures. Save the raw diagnostics before closing the page.
 
 Follow the plain-water guide in README.md. Record the container, fill, lid, sleeve and fan. The calibration fits local slopes against temperature from the 145–125°F descent with a 120°F setpoint. Confirm probe immersion limits and keep electrical equipment clear of water. Log a constant-bath reference and run npm run replay -- path/to/session.csv. Compare fitted depth, estimated core and observed response before evaluating shadow control. Automatic mode requires measured guide completion, a named curve, a qualifying shadow run and explicit review. The owner still needs to perform the matching-steak comparison. No automatic control is required to gather these results.
+
+## 16. Fan-cooled steak benchmark
+
+This profile uses the planner, while Custom retains the slope baseline. Section 15 and sweep.csv are historical mixed-scenario comparisons from commit edc8518. The previous means combine normal and impaired runs and should not be used as cooking-time estimates.
+
+### Endpoint and assumptions
+
+The performance goal is first crossing **130°F at the true simulated center** between 45 and 60 minutes inclusive, with the peak strictly below 131°F over four hours. The model starts at immersion in a preheated bath. The 129°F crossing is reported separately for comparison with earlier runs. A blank crossing means the model did not reach that endpoint in four hours. This measurement does not establish pasteurization.
+
+One uniform 38.1 mm slab starts at 40°F. The 10 L bath has a 750 W heater, an open surface and a fan. Nominal heat loss is an assumed 375 W at 140°F, varying by 4% of that value per °C. At target this gives about 0.75°F/min of passive cooling. Diffusivity is 1.3 × 10⁻⁷ m²/s. The finite-difference model uses one-second integration, simulated probe samples every five seconds and a ten-second controller cycle. Probe readings are quantized to 0.05°C, water to 0.1°C and setpoints down to a native tenth. The probe prediction cross-check is synthetic. No physical thermometer or fan was measured.
+
+### Controller changes
+
+The estimator interpolates between depth grid points, searches from the outermost usable sensor and refines pitch and center locally. When a thickness hint is available it searches effective widths around that hint after five minutes to account for thermal response. Geometry priors guide the search separately from the fit residual. The confidence gates and two-minute fit timeout remain. The planner recalculates every 30 seconds. The preset limits headroom to the lesser of 12°F and 15 minutes of calibrated cooling. The nominal start is about 141.3°F. The ramp runs at 70% of the target cooling rate, about 0.53°F/min. A measured lag above 1°F during descent requests the final target immediately and prompts a fan check. If cooling is inadequate, commanding target cannot actively remove heat.
+
+### Results
+
+| Reference run | First 129°F | First 130°F | Peak center | Peak at ¼ inch |
+| --- | ---: | ---: | ---: | ---: |
+| Constant | 105.68 min | No crossing | 129.92°F | 129.92°F |
+| Slope baseline with the same ramp budget | 63.73 min | No crossing | 129.92°F | 129.92°F |
+| Tuned planner | 54.02 min | 58.88 min | 130.32°F | 131.45°F |
+
+In the Celsius reference the Nano rounds 130°F down to 54.4°C (129.92°F). Residual heat carries the planner run across 130°F. The baseline encounters a fit fallback. The first downward write occurs at 38 minutes, the target setpoint is requested at 59 minutes and the modeled center peaks near minute 65. Actual decisions use feedback rather than these fixed times.
+
+Run npm run benchmark for [performance](results/steak/performance.csv), [trace](results/steak/trace.csv) and [sensitivity](results/steak/sensitivity.csv). All 54 nominal perturbations passed with no fallback. They vary native units, 25/30/35° placement, three center offsets and three noise phases. They share the same slab and fan and are tuning cases, not independent physical validation. With a weaker 325 W fan the same setup takes about 62 minutes. Diffusivity from 1.1 to 1.5 × 10⁻⁷ m²/s shifts the time to roughly 53–69 minutes. The timing goal is not guaranteed for real steaks.
+
+Run npm run faults for the separate [15 injected faults](results/steak/faults.csv). These cover dropouts, heater transients, probe disagreement, short insertion, angle errors, cooling loss and conduction. The goal column reports the timing and temperature criterion only. A protective fallback can intentionally miss the time window. At half cooling the 80% ramp trial peaked above 131°F. The 70% ramp plus lag response peaked at 130.77°F in the repeat case. Strong probe conduction still produced a transient fit error above 3°F. The model cannot establish behavior after a real connection loss.
+
+The broad clean and stress regression tables use the original 55°C scenarios and the original 1°F-below-target arrival criterion. Their results are separate from this benchmark. Test the actual bath and compare a supervised shadow session before enabling real heating.

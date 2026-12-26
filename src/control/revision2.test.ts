@@ -141,3 +141,48 @@ it("runs all three controller paths against an independent slab", () => {
     expect(r.minutes).toBeGreaterThan(0);
   }
 });
+it("reaches the actual steak target in 45–60 min with strictly under 1°F overshoot", () => {
+  for (const unit of ["C", "F"] as const) {
+    const r = simulate(
+      {
+        inch: 1.5,
+        start: celsius(40),
+        litres: 10,
+        loss: 375,
+        boost: 12,
+        load: 1,
+        variant: 0,
+      },
+      "planner",
+      { target: celsius(130), steak: true, hint: 38.1, unit, probeBias: 0 },
+    );
+    expect(r.exact).toBeGreaterThanOrEqual(45);
+    expect(r.exact).toBeLessThanOrEqual(60);
+    expect(r.peak).toBeLessThan(celsius(131));
+    expect(r.reason).toBe("");
+  }
+});
+it("ends boost when the fan delivers only half of the calibrated cooling", () => {
+  const r = simulate(
+    {
+      inch: 1.5,
+      start: celsius(40),
+      litres: 10,
+      loss: 375,
+      boost: 12,
+      load: 1,
+      variant: 0,
+    },
+    "planner",
+    {
+      target: celsius(130),
+      steak: true,
+      hint: 38.1,
+      unit: "C",
+      probeBias: 0,
+      lossScale: 0.5,
+    },
+  );
+  expect(r.reason).toContain("fan");
+  expect(r.peak).toBeLessThan(celsius(131));
+});

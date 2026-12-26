@@ -567,13 +567,16 @@ function endSession(reason: string) {
       !job.auto &&
       !job.notice &&
       !job.reference &&
-      job.strategy === "baseline" &&
+      (job.strategy === "baseline" || job.cfg.steak) &&
       !job.cal &&
       shadowAt &&
       Date.now() - shadowAt >= 120000 &&
       job.stage === "Hold"
-    )
-      ui.save("shadow", field("pot").value);
+    ) {
+      ui.save("shadow", approvalKey());
+      ui.save("reviewFor", "");
+      field("review").checked = false;
+    }
     logRow(reason);
     ui.end();
     if (!since) void wake?.release();
@@ -642,6 +645,17 @@ async function restoreTarget() {
     render();
   }
 }
+function steakProfile() {
+  return field("preset").value === "steak";
+}
+function approvalKey() {
+  const pot = field("pot").value;
+  return pot ? JSON.stringify([pot, field("preset").value]) : "";
+}
+function matchingBath() {
+  const bath = ui.pots[field("pot").value];
+  return bath?.fan && bath.litres === 10 && !bath.lid && !bath.sleeve;
+}
 function config(): Setup {
   const name = field("pot").value;
   return {
@@ -650,7 +664,11 @@ function config(): Setup {
       field("method").value === "Constant reference"
         ? 0
         : field("boost").valueAsNumber,
-    cooling: coolingAt(ui.pots[name], fahrenheit(target)),
+    steak: steakProfile(),
+    cooling:
+      mock && steakProfile()
+        ? (375 * (1 + 0.04 * (celsius(130) - 60)) * 108) / 41840
+        : coolingAt(ui.pots[name], fahrenheit(target)),
   };
 }
 function eligible() {
@@ -658,7 +676,9 @@ function eligible() {
     mock ||
     (guide.complete() &&
       !!field("pot").value &&
-      ui.get("shadow", "") === field("pot").value &&
+      (!steakProfile() || matchingBath()) &&
+      ui.get("shadow", "") === approvalKey() &&
+      ui.get("reviewFor", "") === approvalKey() &&
       field("review").checked)
   );
 }
@@ -667,6 +687,15 @@ function renderFlow() {
     cfg = j?.cfg ?? config(),
     pot = field("pot").value;
   const auto = field("method").value === "Automatic";
+  const steak = steakProfile();
+  field("steakInfo").hidden = !steak;
+  if (steak)
+    show(
+      "steakInfo",
+      "40°F start · 130°F target · 10 L open tub with fan. Shadow and automatic use the tuned planner. Select a matching calibration. The 59 min model estimate assumes 0.75°F/min cooling at 130°F. " +
+        (mock ? "Demo readings are accelerated." : ""),
+    );
+
   const blocked = busy || stopping || restoring || !!recover;
   const good = ready && !!control && !control.fault && !blocked;
   const fresh =
@@ -679,20 +708,25 @@ function renderFlow() {
     field("litres").valueAsNumber >= 6 &&
     (!field("thickness").value || field("thickness").validity.valid) &&
     field("litres").valueAsNumber <= 12;
-  const reason = !configured
-    ? "Check target, optional thickness and water volume (6–12 L)."
-    : auto && !eligible()
-      ? "Finish hardware tests, calibrate this setup and review a shadow session through Hold."
-      : !good
-        ? "Connect the Nano and wait for a verified reading."
-        : !fresh
-          ? "Connect and insert the probe. Waiting for a valid normal reading."
-          : auto && since
-            ? "Stop the current run before starting automatic control."
-            : "";
+  const reason =
+    steak && !mock && !matchingBath()
+      ? "Calibrate a 10 L open setup with fan on and sleeve off."
+      : !configured
+        ? "Check target, optional thickness and water volume (6–12 L)."
+        : auto && !eligible()
+          ? "Finish hardware tests, calibrate this setup and review a shadow session through Hold."
+          : !good
+            ? "Connect the Nano and wait for a verified reading."
+            : !fresh
+              ? "Connect and insert the probe. Waiting for a valid normal reading."
+              : auto && since
+                ? "Stop the current run before starting automatic control."
+                : "";
   show(
     "limits",
-    (pot ? cfg.cooling.toFixed(2) + " °F/min" : "Slow cooling assumed") +
+    (pot || (steak && mock)
+      ? cfg.cooling.toFixed(2) + " °F/min"
+      : "Slow cooling assumed") +
       " · Initial setpoint " +
       temp(cap(cfg)) +
       unit() +
@@ -773,6 +807,7 @@ function renderFlow() {
   );
   for (const id of [
     "method",
+    "preset",
     "pot",
     "litres",
     "thickness",
@@ -789,11 +824,21 @@ function renderFlow() {
   ])
     field(id).disabled = !!j || blocked;
   if (pot) field("litres").disabled = true;
+  if (steak)
+    for (const id of [
+      "target",
+      "minus",
+      "plus",
+      "litres",
+      "boost",
+      "thickness",
+    ])
+      field(id).disabled = true;
   if (j || blocked)
     for (const id of ["apply", "start", "timer"]) field(id).disabled = true;
   show(
     "reviewHint",
-    ui.get("shadow", "") === pot && pot
+    ui.get("shadow", "") === approvalKey() && pot
       ? "Review this pot’s shadow CSV under Logs and compare it with the model."
       : "To enable review, select a calibrated pot in Cook and finish a shadow run through Hold with at least two minutes of tracking.",
   );
@@ -812,7 +857,7 @@ function renderFlow() {
   field("cool").disabled =
     !good || water === undefined || water < celsius(144.5);
   field("review").disabled =
-    !guide.complete() || !pot || ui.get("shadow", "") !== pot;
+    !guide.complete() || !pot || ui.get("shadow", "") !== approvalKey();
   if (!j?.cal)
     show(
       "fit",
@@ -952,7 +997,9 @@ function begin(cal = "", resume = false) {
     feedback: session(),
     reference: !cal && field("method").value === "Constant reference",
     strategy:
-      field("method").value === "Planner shadow" ? "planner" : "baseline",
+      cfg.steak || field("method").value === "Planner shadow"
+        ? "planner"
+        : "baseline",
     notice: "",
   };
   job = j;
@@ -967,7 +1014,8 @@ function begin(cal = "", resume = false) {
   ui.start(
     cal
       ? "Calibration · " + cal
-      : (auto ? "Automatic" : field("method").value) +
+      : (cfg.steak ? "Fan steak · " : "") +
+          (auto ? "Automatic" : field("method").value) +
           " · " +
           temp(cfg.target) +
           unit(),
@@ -1126,6 +1174,30 @@ function tick() {
 }
 function setupFlow() {
   field("loss").hidden = !mock;
+  field("preset").onchange = () => {
+    if (steakProfile()) {
+      target = celsius(130);
+      edit();
+      field("boost").value = "12";
+      field("thickness").value = "1.5";
+      const match = Object.entries(ui.pots).find(
+        ([, b]) => b.fan && b.litres === 10 && !b.lid && !b.sleeve,
+      );
+      if (!matchingBath()) field("pot").value = match?.[0] ?? "";
+      field("litres").value = "10";
+      field("method").value = "Shadow";
+    } else {
+      field("boost").value = "10";
+      field("thickness").value = "";
+    }
+    field("review").checked =
+      !!approvalKey() && ui.get("reviewFor", "") === approvalKey();
+    render();
+  };
+  field("pot").addEventListener("change", () => {
+    field("review").checked =
+      !!approvalKey() && ui.get("reviewFor", "") === approvalKey();
+  });
   field("resume").insertAdjacentHTML(
     "afterend",
     '<button id="resumeButton" hidden>Resume at target</button>',

@@ -1,5 +1,6 @@
 import { simulate } from "./src/sim/revision2";
 import { writeFileSync } from "node:fs";
+const stress = process.argv.includes("--stress");
 let variant = 0;
 const rows = [
   "inch,start,litres,loss,boost,load,variant,method,minutes,peak,band,poorFitFallback",
@@ -17,7 +18,7 @@ for (const inch of [1, 1.5, 2])
               loss,
               boost,
               load,
-              variant: variant++ % 60,
+              variant: stress ? variant++ % 60 : 0,
             };
             for (const method of ["constant", "baseline", "planner"] as const) {
               const r = simulate(cfg, method);
@@ -33,7 +34,10 @@ for (const inch of [1, 1.5, 2])
               );
             }
           }
-writeFileSync("sweep.csv", rows.join("\n") + "\n");
+writeFileSync(
+  stress ? "results/regression-stress.csv" : "results/regression-clean.csv",
+  rows.join("\n") + "\n",
+);
 for (const m of ["constant", "baseline", "planner"]) {
   const data = rows.map((r) => r.split(",")).filter((r) => r[7] === m);
   console.log(
@@ -41,6 +45,8 @@ for (const m of ["constant", "baseline", "planner"]) {
     data.length,
     data.filter((r) => Number(r[9]) > 55 + 1 / 1.8).length,
     data.filter((r) => r[11] === "true").length,
-    data.reduce((s, r) => s + Number(r[8]), 0) / data.length,
+    stress
+      ? "stress cases only"
+      : data.reduce((s, r) => s + Number(r[8]), 0) / data.length,
   );
 }

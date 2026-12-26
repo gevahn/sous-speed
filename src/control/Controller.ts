@@ -17,7 +17,12 @@ export function slope(points: Point[]) {
 export function limit(target: number, boost: number) {
   return Math.min(celsius(180), target + Math.min(25, boost) / 1.8);
 }
-export type Setup = { target: number; boost: number; cooling: number };
+export type Setup = {
+  target: number;
+  boost: number;
+  cooling: number;
+  steak?: boolean;
+};
 export function initial({ target, boost, cooling }: Setup) {
   // Limit excess heat to a few minutes of passive cooling.
   return limit(

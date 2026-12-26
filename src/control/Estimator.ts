@@ -26,14 +26,20 @@ export function estimate(history: Reading[], hint?: number) {
   const inside = last.t
     .map((v, i) => ({ v, i }))
     .filter(({ v }) => v >= -20 && v <= 100 && Math.abs(v - last.bath) > 0.45);
-  let best = Infinity,
+  let error = Infinity,
+    best = Infinity,
     mm = hint || 38.1,
     offset = 0,
     pitch = 0,
     start = seed,
     modes = weights.map((w) => w * (seed - last.bath));
   const candidates = [19, 25.4, 31, 38.1, 44, 50.8, 57, 64];
-  if (hint && hint >= 15 && hint <= 75) candidates.push(hint);
+  if (hint && hint >= 15 && hint <= 75) {
+    if (!candidates.includes(hint)) candidates.push(hint);
+    // Effective width can change with diffusivity; resolve it once the core starts warming.
+    if (age >= 300)
+      for (let i = -10; i <= 10; i++) if (i) candidates.push(hint + i * 0.5);
+  }
   // Linearity lets us solve for initial temperature analytically for each geometry.
   for (const width of candidates) {
     const tau = tauFor(width),
@@ -58,48 +64,92 @@ export function estimate(history: Reading[], hint?: number) {
       profile(base, last.bath, i / 40),
     );
     const sensitivity = grid.map((_, i) => profile(response, 0, i / 40));
-    for (let center = -1; center <= 3; center += 0.5)
-      for (let step = 4; step <= 20; step += 1) {
-        let sum = 0,
-          dot = 0,
-          norm = 1.5;
-        for (const { i, v } of inside) {
-          const x = Math.round(Math.abs(i - center) * step);
-          if (x > 40) {
-            sum += 25;
-            continue;
-          }
-          const r = v - grid[x];
-          sum += r * r;
-          dot += r * sensitivity[x];
-          norm += sensitivity[x] ** 2;
+
+    let bestStep = 0,
+      bestCenter = 0,
+      local = Infinity;
+    function candidate(center: number, step: number) {
+      let sum = 0,
+        dot = 0,
+        norm = 1.5;
+      for (const { i, v } of inside) {
+        const x = Math.abs(i - center) * step;
+        if (x > 40) {
+          sum += 25;
+          continue;
         }
-        const delta = Math.min(2, Math.max(-2, dot / norm));
-        const pitchPenalty =
-          SENSOR_PITCH_MM === null
-            ? 0
-            : Math.max(
-                0,
-                Math.abs((step * span) / 40 - SENSOR_PITCH_MM * 0.5) -
-                  SENSOR_PITCH_MM * 0.08,
-              ) ** 2;
-        const score =
-          pitchPenalty +
-          sum -
-          2 * delta * dot +
-          norm * delta * delta +
-          (hint ? 0.005 : 0.0001) * (width - (hint || 38.1)) ** 2;
-        if (score < best) {
-          best = score;
-          mm = width;
-          offset = center;
-          pitch = (step * span) / 40;
-          start = seed + delta;
-          modes = base.map((v, m) => v + response[m] * delta);
-        }
+        const j = Math.min(39, Math.floor(x)),
+          u = x - j;
+        const r = v - grid[j] * (1 - u) - grid[j + 1] * u;
+        const d = sensitivity[j] * (1 - u) + sensitivity[j + 1] * u;
+        sum += r * r;
+        dot += r * d;
+        norm += d * d;
       }
+      const delta = Math.max(-2, Math.min(2, dot / norm));
+      const pitchPenalty =
+        SENSOR_PITCH_MM === null
+          ? 0
+          : Math.max(
+              0,
+              Math.abs((step * span) / 40 - SENSOR_PITCH_MM * 0.5) -
+                SENSOR_PITCH_MM * 0.08,
+            ) ** 2;
+      const residual = sum - 2 * delta * dot + norm * delta * delta;
+      // Regularize only the geometry search. Data residuals determine fit quality.
+      const score =
+        residual +
+        pitchPenalty +
+        (hint ? 0.035 : 0.0001) * (width - (hint || 38.1)) ** 2 +
+        0.15 * (center - 1) ** 2;
+      if (score < local) {
+        local = score;
+        bestStep = step;
+        bestCenter = center;
+      }
+      if (score < best) {
+        best = score;
+        error = residual;
+        mm = width;
+        offset = center;
+        pitch = (step * span) / 40;
+        start = seed + delta;
+        modes = base.map((v, m) => v + response[m] * delta);
+      }
+    }
+    // Anchor an additional search at the outermost in-food channel. A coarse
+    // pitch grid can miss a narrow minimum at the steep surface gradient.
+    const outer = inside.at(-1);
+    if (outer && outer.i > 0) {
+      let x = 1;
+      while (x < 40 && grid[x] < outer.v) x++;
+      const position =
+        x -
+        1 +
+        Math.max(
+          0,
+          Math.min(
+            1,
+            (outer.v - grid[x - 1]) / Math.max(0.0001, grid[x] - grid[x - 1]),
+          ),
+        );
+      for (let c = -1; c <= Math.min(3, outer.i - 0.25); c += 0.125) {
+        const step = position / (outer.i - c);
+        if (step >= 2 && step <= 20) candidate(c, step);
+      }
+    }
+    for (let center = -1; center <= 3; center += 0.5)
+      for (let step = 4; step <= 20; step++) candidate(center, step);
+    if (hint === width || local < best + 3) {
+      for (const scale of [0.2, 0.04, 0.008]) {
+        const c = bestCenter,
+          s = bestStep;
+        for (let i = -3; i <= 3; i++)
+          for (let j = -4; j <= 4; j++) candidate(c + i * scale, s + j * scale);
+      }
+    }
   }
-  const rmse = Math.sqrt(best / Math.max(1, inside.length)),
+  const rmse = Math.sqrt(error / Math.max(1, inside.length)),
     model = profile(modes, last.bath, 0);
   const uncertainty =
     0.09 +
