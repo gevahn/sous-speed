@@ -65,10 +65,20 @@ test("physical transport shows a candidate water reading but locks writes until 
     "Water sensor scale confirmed",
   );
 });
-for (const mode of ["read", "notification", "fallback", "stall"])
+for (const mode of [
+  "read",
+  "notification",
+  "fallback",
+  "stall",
+  "recover",
+  "pollTimeout",
+])
   test("probe after device selection: " + mode, async ({ page }) => {
     await page.clock.install();
     await page.addInitScript((mode) => {
+      let attempts = 0,
+        reads = 0,
+        picks = 0;
       const view = new DataView(new ArrayBuffer(30));
       view.setUint16(8, 800, true);
       const ch = Object.assign(new EventTarget(), {
@@ -85,6 +95,15 @@ for (const mode of ["read", "notification", "fallback", "stall"])
           return new Promise(() => {});
         },
         readValue: async () => {
+          reads++;
+          if (mode === "recover" && attempts === 2) return view;
+          if (mode === "pollTimeout") {
+            if (reads === 1 || reads === 3) return view;
+            if (reads >= 4) {
+              view.setUint16(8, 820, true);
+              return view;
+            }
+          }
           if (mode === "fallback") throw Error("Read unavailable");
           if (mode === "read") {
             const seq = view.getUint32(4, true) + 1;
@@ -104,24 +123,45 @@ for (const mode of ["read", "notification", "fallback", "stall"])
       const device = Object.assign(new EventTarget(), {
         id: "test",
         gatt: {
-          connect: async () => ({
-            getPrimaryService: async () => ({
-              getCharacteristic: async () => ch,
-            }),
-          }),
+          connect: async () => {
+            attempts++;
+            return {
+              getPrimaryService: async () => ({
+                getCharacteristic: async () => ch,
+              }),
+            };
+          },
           disconnect: () => {},
         },
       });
       Object.defineProperty(navigator, "bluetooth", {
-        value: { requestDevice: async () => device },
+        value: {
+          requestDevice: async () => {
+            if (++picks > 1) throw Error("Second picker");
+            return device;
+          },
+        },
       });
     }, mode);
     await page.goto("/");
     await page.click("#probe");
     if (mode === "stall") {
-      await page.clock.runFor(16000);
+      await page.clock.runFor(18000);
       await expect(page.locator("#pProgress")).toContainText("timed out");
       await expect(page.locator("#probe")).toBeEnabled();
+    } else if (mode === "recover") {
+      await page.clock.runFor(8300);
+      await expect(page.locator("#ps")).toHaveText("Retrying");
+      await page.clock.runFor(1200);
+      await expect(page.locator("#ps")).toHaveText("Online");
+      await expect(page.locator("#core")).toHaveText("68.0°F");
+    } else if (mode === "pollTimeout") {
+      await expect(page.locator("#ps")).toHaveText("Online");
+      await page.clock.runFor(11500);
+      await expect(page.locator("#ps")).toHaveText("Stale");
+      await expect(page.locator("#core")).not.toContainText("68.0");
+      await page.clock.runFor(2200);
+      await expect(page.locator("#core")).toHaveText("69.8°F");
     } else {
       await expect(page.locator("#ps")).toHaveText("Online");
       await expect(page.locator("#core")).toHaveText("68.0°F");

@@ -1,5 +1,6 @@
 import {
   choose,
+  BluetoothTimeout,
   connectNano,
   connectProbe,
   SensorReadCancelled,
@@ -308,11 +309,13 @@ async function poll() {
     render();
   }
 }
+let lastProbeFrame: Uint8Array | undefined;
 async function connect(
   isProbe: boolean,
   known?: BluetoothDevice,
   delay = 1000,
   confirmedScale?: NanoClient["bathScale"],
+  firstReadRetry = false,
 ) {
   const id = isProbe ? "probe" : "nano";
   input(id).disabled = true;
@@ -334,6 +337,7 @@ async function connect(
     disconnected = true;
     if (isProbe) {
       connected = false;
+      latest = undefined;
       core = undefined;
     } else {
       if (control) confirmedScale = control.nano.bathScale;
@@ -361,7 +365,10 @@ async function connect(
   }
   try {
     if (!mock) d ??= await choose(isProbe, input("all").checked);
-    if (isProbe && d) probeId = d.id;
+    if (isProbe && d) {
+      if (probeId !== d.id) lastProbeFrame = undefined;
+      probeId = d.id;
+    }
     if (!isProbe && d) {
       if (recover && ui.get("device", "") !== d.id)
         throw Error("Reconnect the original Nano. No writes sent.");
@@ -373,9 +380,25 @@ async function connect(
         await connectProbe(
           d,
           (b) => {
-            if (!disconnected) sample(b);
+            if (disconnected) return;
+            if (b.length >= 30) {
+              // A new GATT connection can return the previous measurement.
+              if (
+                lastProbeFrame?.length === b.length &&
+                lastProbeFrame.every((v, i) => v === b[i])
+              ) {
+                badge(true, "Stale");
+                log(
+                  "Probe duplicate after reconnect · waiting for a new measurement",
+                );
+                return;
+              }
+              lastProbeFrame = b.slice();
+            }
+            sample(b);
           },
           stage,
+          lost,
         );
       else sample(sim.sample());
       if (disconnected) return;
@@ -449,6 +472,7 @@ async function connect(
       }
       if (isProbe) {
         connected = false;
+        latest = undefined;
         core = undefined;
         last = 0;
         show("sensor", "");
@@ -463,16 +487,31 @@ async function connect(
       render();
     };
   } catch (e) {
+    if (disconnected) return;
     d?.removeEventListener("gattserverdisconnected", lost);
     d?.gatt?.disconnect();
-    if (known) lost();
+    const readTimeout =
+      isProbe &&
+      e instanceof BluetoothTimeout &&
+      e.stage === "Probe status read";
+    if (readTimeout && d && !known) {
+      // Web Bluetooth cannot cancel an outstanding read. Start over on a
+      // fresh connection to the selected probe, without reopening the picker.
+      disconnected = true;
+      badge(true, "Retrying");
+      progress(true, "Status read timed out · reconnecting once");
+      setTimeout(() => void connect(true, d, 1000, undefined, true), 1000);
+      return;
+    }
+    const retrying = known && !firstReadRetry && !readTimeout;
+    if (retrying) lost();
     else if (!disconnected) {
       disconnected = true;
       resetButton(isProbe);
     }
     progress(
       isProbe,
-      String(e) + (known ? " · retrying" : " · tap Connect to retry"),
+      String(e) + (retrying ? " · retrying" : " · tap Connect to retry"),
     );
     show("info", String(e));
   }
@@ -832,7 +871,10 @@ function renderFlow() {
   const blocked = busy || stopping || restoring || !!recover;
   const good = ready && !!control && !control.fault && !blocked;
   const fresh =
-    connected && Date.now() - validAt < 10000 && accepted !== undefined;
+    connected &&
+    !!latest &&
+    Date.now() - validAt < 10000 &&
+    accepted !== undefined;
   const configured =
     cfg.target >= 0 &&
     cfg.target <= celsius(180) &&
@@ -1110,7 +1152,7 @@ function begin(cal = "", resume = false) {
     )
   )
     return;
-  if (!cal && (Date.now() - validAt >= 10000 || !connected)) return;
+  if (!cal && (Date.now() - validAt >= 10000 || !connected || !latest)) return;
   if (window.AudioContext) {
     audio ??= new AudioContext();
     void audio.resume();

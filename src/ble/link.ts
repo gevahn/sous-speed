@@ -25,6 +25,11 @@ export function choose(isProbe: boolean, all: boolean) {
   });
 }
 type Progress = (stage: string) => void;
+export class BluetoothTimeout extends Error {
+  constructor(readonly stage: string) {
+    super(stage + " timed out");
+  }
+}
 export async function timed<T>(
   name: string,
   operation: Promise<T>,
@@ -35,7 +40,7 @@ export async function timed<T>(
     return await Promise.race([
       operation,
       new Promise<never>((_, reject) => {
-        timer = window.setTimeout(() => reject(Error(name + " timed out")), ms);
+        timer = window.setTimeout(() => reject(new BluetoothTimeout(name)), ms);
       }),
     ]);
   } finally {
@@ -68,6 +73,7 @@ export async function connectProbe(
   device: BluetoothDevice,
   receive: (b: Uint8Array) => void,
   progress: Progress = () => {},
+  reconnect: () => void = () => {},
 ) {
   const s = await service(device, probe(0), progress).catch((e) => {
     if (e.name === "NotFoundError")
@@ -118,15 +124,20 @@ export async function connectProbe(
   };
   device.addEventListener("gattserverdisconnected", stop);
   c.addEventListener("characteristicvaluechanged", changed);
+  const restart = (e: unknown) => {
+    if (closed) return;
+    progress(String(e));
+    stop();
+    device.gatt?.disconnect();
+    reconnect();
+  };
   const poll = async () => {
     if (closed) return;
     try {
       deliver(await timed("Probe status read", c.readValue(), 8000));
       if (!closed) timer = window.setTimeout(poll, 2000);
     } catch (e) {
-      if (closed) return;
-      progress(String(e));
-      device.gatt?.disconnect();
+      restart(e);
     }
   };
   try {
@@ -141,14 +152,9 @@ export async function connectProbe(
       if (previous) {
         progress("Reading status every 2 seconds");
         // Never queue another operation behind a pending Bluetooth read.
-        void timed("Probe status read", read, 8000).then(
-          () => {
-            if (!closed) timer = window.setTimeout(poll, 2000);
-          },
-          () => {
-            if (!closed) device.gatt?.disconnect();
-          },
-        );
+        void timed("Probe status read", read, 8000).then(() => {
+          if (!closed) timer = window.setTimeout(poll, 2000);
+        }, restart);
         return;
       }
     }
