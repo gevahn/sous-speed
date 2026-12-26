@@ -445,11 +445,11 @@ Simulator, Estimator, Planner, baseline, Supervisor and parameter sweep. Also re
 
 **Done when:** across the sweep, peak core is at most 1°F above target wherever the bath's cooling rate makes that possible. Report the cases where it isn't. Every rule in section 7 has a test. Tuned values and a results table are added to this doc.
 
-### M3: Shadow mode and calibration (hardware gate)
+### M3: Bath calibration (hardware gate)
 
-The app shows the setpoint it would choose, and the owner applies it by hand. Add the calibration and logging screens. Collect one constant-temperature cook with an angled probe to test the Estimator on real data.
+Record a supervised plain-water cooldown for the actual bath setup. Compare the recorded curve with simulated cooling.
 
-**Done when:** the owner completes one calibration and one shadow cook, and the logs agree reasonably with the simulator.
+**Done when** the owner completes calibration and saves the measured curve for that setup.
 
 ### M4: Automatic control
 
@@ -509,7 +509,7 @@ Arrival is 1°F below a 55°C target. Both baths start preheated. The time compa
 
 The tested controller uses gain 0.65, lead of 180 + 60 / cooling seconds and an initial boost limited to five minutes of passive cooling. Cooling in °F/min is bounded to 0.3–1.5 for the initial cap. Thus the tested user maxima of 10, 15 and 25°F all produce the same effective cap for a given rate. The 90 minute limit includes preheat in the app. The model measures from immersion. All simulated core peaks met the 1°F limit in this sweep. Other targets, real heater dynamics, probe placement and dropped commands remain unverified.
 
-Calibration is a supervised water-only Nano test. Shadow mode never sends an automatic correction. During automatic feedback the supervisor can request a return to target but cannot ensure delivery after a disconnect, phone failure or browser suspension. User-entered checks are attestations, not independent hardware verification.
+Calibration is a supervised water-only Nano test. During automatic feedback the supervisor can request a return to target but cannot ensure delivery after a disconnect, phone failure or browser suspension. User-entered checks are attestations, not independent hardware verification.
 
 ## 15. Revision 2 implementation and results
 
@@ -517,7 +517,7 @@ The guided pane, simulator and model are implemented. No owner hardware sessions
 
 ### Which controller runs
 
-The automatic and default shadow modes now use the predictive planner. Baseline shadow retains the five-minute slope controller for comparison. Constant reference records sensor data without changing the Nano. No mode commands below the final target. The optional dip remains off.
+Cook uses automatic control with the predictive planner. Baseline and constant-bath comparisons remain in simulation. No mode commands below the final target. The optional dip remains off.
 
 Each requested ceiling is reduced to at most 15 minutes of measured cooling at target, subject to the section 7 absolute limits. For example, 0.3°F/min permits 4.5°F of extra heat. The requested default remains 10°F. Both controllers use an 80% ramp budget in Custom and 70% for the fan steak preset. A lag over 1°F reduces that budget by 25% per plan down to 40% of its original value. The ramp waits for 0.2°F of movement and requests at most 0.5°F per step except for final corrections and safety writes. Native unit quantization can vary the physical step. The slider maps requested headroom of 8–18°F to a modeled 1–6°F peak allowance at ¼ inch. The baseline relies on the cooling limit and the modeled comparisons rather than enforcing a forecast peak at runtime.
 
@@ -543,7 +543,7 @@ The sweep covers 324 configurations per method, a 55°C target, 4 or 21°C initi
 
 Calibration combines ASYNC observations with the connectivity interval and separates ice and warm samples. All nine steps have evidence stored locally against the selected device pair. The comparison tolerance of 1°C, 60-second bag interval, and ramp screening thresholds of 0.5°F between samples and 1°F lag are provisional. Check the actual motor and display. Sampled status cannot exclude brief stops between polls. The water-only setpoint test commands 140 → 138.2 → 140°F (60 → 59 → 60°C). The timer and ramp tests start at 140°F, and the falling ramp ends at a nominal 136°F. The closure check verifies the 140°F setpoint before saving. The guide resumes saved steps. With the same devices connected and idle, “Already done” accepts a prior observation as manual evidence toward completion. Reports distinguish it from automated checks. Device data and control calculations use Celsius internally. The display switch converts both instruments, setpoints, differences and rates together. CSV data stays in Celsius. Save the raw diagnostics before closing the page.
 
-Follow the plain-water guide in README.md. Record the container, fill, lid, sleeve and fan. Pot cooldown can run independently of the hardware checklist with a verified idle Nano. It generates an optional setup name. After confirmation it heats to 145°F, automatically lowers to 120°F within ±0.5°F of the heating target, fits local slopes through 125°F, saves the curve and requests Stop. Hiding the page requests Stop. Confirm probe immersion limits and keep electrical equipment clear of water. Log a constant-bath reference and run npm run replay -- path/to/session.csv. Compare fitted depth, estimated core and observed response before evaluating shadow control. Automatic mode requires measured guide completion, a named curve, a qualifying shadow run and explicit review. The owner still needs to perform the matching-steak comparison. No automatic control is required to gather these results.
+Follow the plain-water guide in README.md. Record the container, fill, lid, sleeve and fan. Pot cooldown can run independently of the hardware checklist with a verified idle Nano. It generates an optional setup name. After confirmation it heats to 145°F, automatically lowers to 120°F within ±0.5°F of the heating target, fits local slopes through 125°F, saves the curve and requests Stop. Hiding the page requests Stop. Confirm probe immersion limits and keep electrical equipment clear of water. Cook requires hardware guide completion for the connected pair, a matching calibrated pot, valid readings, an idle Nano and explicit confirmation. Wait until the bath is within 0.4°C of the commanded temperature before confirming insertion.
 
 ## 16. Fan-cooled steak benchmark
 
@@ -573,10 +573,10 @@ Run npm run benchmark for [performance](results/steak/performance.csv), [trace](
 
 Run npm run faults for the separate [15 injected faults](results/steak/faults.csv). These cover dropouts, heater transients, probe disagreement, short insertion, angle errors, cooling loss and conduction. The goal column reports the timing and temperature criterion only. A protective fallback can intentionally miss the time window. At half cooling the 80% ramp trial peaked above 131°F. The 70% ramp plus lag response peaked at 130.77°F in the repeat case. Strong probe conduction still produced a transient fit error above 3°F. The model cannot establish behavior after a real connection loss.
 
-The broad clean and stress regression tables use the original 55°C scenarios and the original 1°F-below-target arrival criterion. Their results are separate from this benchmark. Test the actual bath and compare a supervised shadow session before enabling real heating.
+The broad clean and stress regression tables use the original 55°C scenarios and the original 1°F-below-target arrival criterion. Their results are separate from this benchmark. Test the actual bath before enabling real heating.
 
 ## Cook settings in v16
 
-The center target comes from the selected protein, cut and doneness or a manual value. The speed slider separately sets requested bath headroom from 8 to 18°F and a modeled peak allowance from 1 to 6°F at ¼ inch. The tuned fan steak starts at +12°F with its original 12°F upper limit. The app displays the effective cap after the cooling and absolute limits. Changing these controls does not send a command to the Nano. Shadow review covers the selected pot, preset, cut, target and slider setting. The CSV includes cut ID, assumed diffusivity and requested boost.
+The center target comes from the selected protein, cut and doneness or a manual value. The speed slider separately sets requested bath headroom from 8 to 18°F and a modeled peak allowance from 1 to 6°F at ¼ inch. The tuned fan steak starts at +12°F with its original 12°F upper limit. The app displays the effective cap after the cooling and absolute limits. Changing these controls does not send a command to the Nano. The CSV includes control mode, cut ID, assumed diffusivity and requested boost.
 
 The slab model keeps 0.130 mm²/s for all beef steaks. Boneless chicken breast and thigh start at 0.139 and 0.131 mm²/s, rounded midpoints of the white and dark meat ranges in [Baldwin, Table A.1](https://douglasbaldwin.com/sous-vide.html). These are starting assumptions. Heat transfer, slab geometry and probe placement still need physical validation. Check the coldest point independently. The chicken profiles start at 165°F and 175°F, with a 165°F minimum for guided chicken sessions. See [USDA guidance](https://www.foodsafety.gov/food-safety-charts/safe-minimum-internal-temperatures). The model does not compute a pasteurization hold.

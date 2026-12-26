@@ -7,7 +7,6 @@ async function open(page: Page) {
 }
 async function start(page: Page) {
   await page.click("[data-page=cook]");
-  await page.selectOption("#method", "Automatic");
   await page.click("#begin");
   await expect(page.locator("#state")).toHaveText("Running");
   await expect(page.locator("#phase")).toHaveText("Preheat");
@@ -99,20 +98,19 @@ test("backgrounding sends target and requires confirmation", async ({
   await expect(page.locator("#read")).toHaveText("131.0°F");
   await expect(page.locator("#phase")).toHaveText("Paused");
 });
-test("shadow waits for a manual change", async ({ page }) => {
+test("Cook only offers automatic control and logs the mode", async ({
+  page,
+}) => {
   await open(page);
   await page.click("[data-page=cook]");
+  await expect(page.locator("#method")).toHaveCount(0);
+  await expect(page.locator("#begin")).toHaveText("Start automatic");
   await page.click("#begin");
-  await expect(page.locator("#state")).toHaveText("Idle");
-  await page.click("#dial");
   await expect(page.locator("#state")).toHaveText("Running");
-  await page.clock.runFor(120000);
-  await page.click("#insert");
-  await page.clock.runFor(180000);
-  await expect(page.locator("#phase")).toHaveText("Hold");
-  await expect(page.locator("#read")).toHaveText("135.5°F");
   await page.click("#finish");
-  await expect(page.locator("#state")).toHaveText("Running");
+  await expect(page.locator("#state")).toHaveText("Idle");
+  await page.click("[data-page=logs]");
+  await expect(page.locator("#history")).toContainText("Automatic");
 });
 test("S3 cooker loss alarms and reconnects at target without resuming boost", async ({
   page,
@@ -124,22 +122,6 @@ test("S3 cooker loss alarms and reconnects at target without resuming boost", as
   await page.clock.runFor(6000);
   await expect(page.locator("#read")).toHaveText("131.0°F");
   await expect(page.locator("#phase")).toHaveText("Paused");
-});
-test("constant reference logs depth data without sending heat commands", async ({
-  page,
-}) => {
-  await open(page);
-  await page.click("[data-page=cook]");
-  await page.selectOption("#method", "Constant reference");
-  await page.fill("#target", "100");
-  await page.click("#begin");
-  await page.click("#insert");
-  await page.clock.runFor(40000);
-  await expect(page.locator("#profile")).toContainText("fit error");
-  await expect(page.locator("#state")).toHaveText("Idle");
-  await page.click("#finish");
-  await page.click("[data-page=logs]");
-  await expect(page.locator("#history")).toContainText("Constant reference");
 });
 test("steak preset selects the planner setup and requires a matching live calibration", async ({
   page,
@@ -153,11 +135,14 @@ test("steak preset selects the planner setup and requires a matching live calibr
   await expect(page.locator("#limits")).toContainText("138.5°F");
   await page.click("#begin");
   await expect(page.locator("#suggest")).toHaveText("138.5°F");
-  await expect(page.locator("#state")).toHaveText("Idle");
+  await expect(page.locator("#state")).toHaveText("Running");
   await page.click("#finish");
   await page.goto("/");
   await page.click("[data-page=cook]");
+  await expect(page.locator("#method")).toHaveCount(0);
+  await expect(page.locator("#checksNeeded")).toContainText("hardware checks");
   await page.selectOption("#preset", "steak");
+  await expect(page.locator("#begin")).toHaveText("Start automatic");
   await expect(page.locator("#begin")).toBeDisabled();
   await expect(page.locator("#limits")).toContainText("Calibrate a 10 L");
 });
@@ -190,7 +175,7 @@ test("pot calibration explains blockers and runs without probe, checklist or nam
   await expect(page.locator("#pots")).toContainText(
     "Controller uses 3.00°F/min",
   );
-  await expect(page.locator("#review")).toBeDisabled();
+  await expect(page.locator("#review")).toHaveCount(0);
 });
 test("pot calibration requests stop on backgrounding", async ({ page }) => {
   await open(page);

@@ -498,7 +498,7 @@ export function hardware(
   field("restartGuide").onclick = () => {
     if (
       !confirm(
-        "Clear all hardware evidence and shadow approval? Notes, pot rates and session logs will remain.",
+        "Clear all hardware evidence? Notes, pot rates and session logs will remain.",
       )
     )
       return;
@@ -508,9 +508,6 @@ export function hardware(
     index = 0;
     reopened = false;
     persist();
-    field("review").checked = false;
-    save("review", false);
-    save("shadow", "");
     history();
     refresh();
   };

@@ -41,8 +41,9 @@ test("chicken profiles show safe targets, isolate logs and lock during a session
   await page.click("#begin");
   for (const id of ["boost", "cut", "protein", "doneness"])
     await expect(page.locator("#" + id)).toBeDisabled();
-  await expect(page.locator("#state")).toHaveText("Idle");
+  await expect(page.locator("#state")).toHaveText("Running");
   await page.click("#finish");
+  await expect(page.locator("#state")).toHaveText("Idle");
   await page.click("[data-page=logs]");
   await expect(page.locator("#history")).toContainText("Chicken Thigh");
 });
@@ -58,9 +59,6 @@ test("fan preset keeps its tuned limits when changing speed", async ({
   await page.selectOption("#protein", "Chicken");
   await expect(page.locator("#preset")).toHaveValue("standard");
   await expect(page.locator("#target")).toHaveValue("165.0");
-  await page.selectOption("#method", "Constant reference");
-  await expect(page.locator("#boost")).toBeDisabled();
-  await expect(page.locator("#bathCap")).toHaveText("165.0°F");
   for (const width of [320, 375, 430, 1024]) {
     await page.setViewportSize({ width, height: 812 });
     expect(await page.evaluate(() => document.body.scrollWidth)).toBe(width);
@@ -71,7 +69,6 @@ test("interrupted chicken session restores its selection without restarting", as
   page,
 }) => {
   await page.selectOption("#protein", "Chicken");
-  await page.selectOption("#method", "Automatic");
   await page.click("#begin");
   await expect(page.locator("#state")).toHaveText("Running");
   await page.reload();
