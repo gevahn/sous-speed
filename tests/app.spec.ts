@@ -31,3 +31,12 @@ test("offline reload", async ({ page, context }) => {
   await page.reload();
   await expect(page.locator("#ns")).toHaveText("Online");
 });
+
+test("version button checks the installed offline build", async ({ page }) => {
+  await page.goto("/");
+  await page.evaluate(async () => { await navigator.serviceWorker.ready; });
+  await page.click("#version");
+  await expect(page.locator("#updateStatus")).toContainText("is up to date");
+  await page.click("#dismissUpdate");
+  await expect(page.locator("#updates")).toBeHidden();
+});

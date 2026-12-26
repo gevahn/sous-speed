@@ -10,8 +10,15 @@ writeFileSync(
   `
 const prefix='sous-speed:'+self.registration.scope+':'
 const name=prefix+'${hash.digest("hex").slice(0, 16)}'
-self.addEventListener('install',e=>e.waitUntil(caches.open(name).then(c=>c.addAll(${JSON.stringify(files)}))))
-// Wait for all old tabs to close before activating.
+// Switch the cached shell for future navigations without reloading open sessions.
+self.addEventListener('install',e=>e.waitUntil((async()=>{
+ const cache=await caches.open(name)
+ await cache.addAll(${JSON.stringify(files)}.map(path=>new Request(path,{cache:'reload'})))
+ await self.skipWaiting()
+})()))
+self.addEventListener('message',e=>{
+ if(e.data==='version') e.source.postMessage({build:${JSON.stringify(process.env.VITE_BUILD_NUMBER || "")}})
+})
 self.addEventListener('activate',e=>e.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(k=>k.startsWith(prefix)&&k!==name).map(k=>caches.delete(k))))))
 self.addEventListener('fetch',e=>{
  if(e.request.method!=='GET')return

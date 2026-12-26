@@ -1435,8 +1435,72 @@ if (mock) {
   void connect(false);
   void connect(true);
 }
-if (import.meta.env.PROD && "serviceWorker" in navigator)
-  void navigator.serviceWorker.register("./sw.js");
+if (import.meta.env.PROD && "serviceWorker" in navigator) {
+  const sw = navigator.serviceWorker;
+  const registration = sw.register("./sw.js", { updateViaCache: "none" });
+  const notify = (text: string, reload = false) => {
+    show("updateStatus", text);
+    el("updates").hidden = false;
+    el("reload").hidden = !reload;
+  };
+  const failed = () => notify("Couldn’t check for updates. Try again online.");
+  void registration.catch(failed);
+  let checking = false;
+  const askVersion = async () =>
+    (await sw.ready).active?.postMessage("version");
+  sw.addEventListener("message", (e) => {
+    if (typeof e.data?.build !== "string") return;
+    if (e.data.build !== (build || ""))
+      notify(
+        "Update available " + (e.data.build ? "v" + e.data.build : ""),
+        true,
+      );
+    else if (checking) notify(version + " is up to date.");
+    checking = false;
+  });
+  sw.addEventListener("controllerchange", () => void askVersion());
+  void askVersion();
+  input("version").disabled = false;
+  el("version").onclick = async () => {
+    notify("Checking for updates…");
+    try {
+      const reg = await registration;
+      await reg.update();
+      checking = true;
+      if (!reg.installing && !reg.waiting) await askVersion();
+      setTimeout(() => {
+        if (checking) {
+          checking = false;
+          failed();
+        }
+      }, 15000);
+    } catch {
+      failed();
+    }
+  };
+  el("dismissUpdate").onclick = () => {
+    el("updates").hidden = true;
+    checking = false;
+  };
+  el("reload").onclick = () => {
+    if (
+      job ||
+      since ||
+      busy ||
+      stopping ||
+      restoring ||
+      recover ||
+      control ||
+      connected ||
+      input("nano").disabled ||
+      input("probe").disabled
+    ) {
+      notify("End the session and disconnect devices before reloading.", true);
+      return;
+    }
+    location.reload();
+  };
+}
 render();
 plot(f);
 setInterval(() => {

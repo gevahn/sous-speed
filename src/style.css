@@ -38,7 +38,18 @@ nav {
   letter-spacing: -1px;
   gap: 10px;
 }
+#updates {
+  padding-top: 12px;
+  font-size: 14px;
+}
+#updates button {
+  padding: 7px;
+}
 #version {
+  background: transparent;
+  border: none;
+  opacity: 1;
+  padding: 12px 4px;
   color: #676c65;
   font: 600 12px Arial, sans-serif;
   letter-spacing: normal;

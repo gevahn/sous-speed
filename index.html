@@ -16,13 +16,18 @@
     <header>
       <nav>
         <img src="./mark.svg" width="36" alt="" />Sous Speed
-        <span id="version"></span>
+        <button id="version" title="Check for updates" disabled></button>
         <div class="switch">
           <button id="f">°F</button><button id="c">°C</button>
         </div>
       </nav>
     </header>
     <main>
+      <div id="updates" role="status" hidden>
+        <span id="updateStatus"></span>
+        <button id="reload" hidden>Reload</button>
+        <button id="dismissUpdate">Dismiss</button>
+      </div>
       <section>
         <h1>Manual control</h1>
         <a id="mode"></a>
