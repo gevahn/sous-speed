@@ -138,22 +138,23 @@ export function panes(mock: boolean) {
     field("pots").replaceChildren();
     for (const [name, rate] of Object.entries(pots)) {
       const p = document.createElement("p");
+      const description = [
+        rate.container.trim(),
+        rate.litres + " L",
+        rate.lid ? "lid" : "open",
+        rate.sleeve ? "sleeve" : "",
+        rate.fan ? "fan" : "",
+      ]
+        .filter(Boolean)
+        .join(" · ");
+      const used = coolingAt(rate, 130);
       p.textContent =
-        name +
-        " · " +
-        rate.container +
-        " · " +
-        rate.litres +
-        " L · " +
-        [
-          rate.lid ? "lid" : "open",
-          rate.sleeve ? "sleeve" : "bare",
-          rate.fan ? "fan" : "no fan",
-        ].join(", ") +
-        " · " +
-        scale.rate(coolingAt(rate, 130)) +
+        (name.startsWith(description) ? name : name + " · " + description) +
+        " · Measured " +
+        scale.rate(rate.rate) +
         " at " +
-        scale.format(celsius(130));
+        scale.format(celsius(130)) +
+        (used === rate.rate ? "" : " · Controller uses " + scale.rate(used));
       field("pots").append(p);
     }
   }

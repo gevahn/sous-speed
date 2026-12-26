@@ -175,6 +175,9 @@ test("pot calibration explains blockers and runs without probe, checklist or nam
     "12 qt tub · 10 L · open · fan",
   );
   await expect(page.locator("#count")).toHaveText("0 / 9");
+  await expect(page.locator("#pots")).toContainText(
+    "Controller uses 3.00°F/min",
+  );
   await expect(page.locator("#review")).toBeDisabled();
 });
 test("pot calibration requests stop on backgrounding", async ({ page }) => {
