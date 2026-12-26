@@ -36,7 +36,11 @@ The °F/°C switch controls both instruments and remembers your preference. CSV 
 
 ## Food and speed settings
 
-In Cook, choose beef or chicken, then pick a cut and center doneness. Custom focuses the manual target. Changing a selection edits the plan locally. The speed slider changes the bath ceiling and the planner’s modeled peak goal at ¼ inch while keeping the center target fixed. A calibrated bath can limit the effective ceiling. For the tuned fan steak, the original slider setting is +12°F and its upper bath limit remains target +12°F.
+In Cook, choose beef or chicken, then pick a cut and center doneness. Custom focuses the Cook target. Changing a selection edits the plan locally. The speed slider changes the bath ceiling and the planner’s modeled peak goal at ¼ inch while keeping the center target fixed. A calibrated bath can limit the effective ceiling. For the tuned fan steak, the original slider setting is +12°F and its upper bath limit remains target +12°F.
+
+[Try the speed slider with the measured fan-off example](https://darkcorners.dev/sous-speed/?mock=1&preview=1). The preview simulates one piece starting at 40°F in a preheated bath. Thickness defaults to 1½ inches when blank. It reports time to within 1°F and time to the exact target separately. The cross-section shows each depth’s highest temperature over four hours, which can occur at different times. A simulated fallback is shown if the controller ends boost early.
+
+For a fan comparison save both calibrations with the same container, volume, lid and sleeve settings. Without a matching fan-on curve, the preview assumes an extra 100 W of heat removal, equivalent to about 0.26°F/min in 10 L. This is a hypothetical cooling effect, unrelated to the fan's electrical rating. Preview calculations run locally and never change the controller.
 
 Beef presets are culinary preferences informed by [Anova’s steak guide](https://anovaculinary.com/pages/sous-vide-steak). Verify internal temperatures independently. [USDA guidance](https://www.foodsafety.gov/food-safety-charts/safe-minimum-internal-temperatures) specifies 145°F plus three minutes of rest for whole beef steaks and 165°F for poultry. Hold describes the bath. The app does not verify pasteurization. Validate predictions on beef before using poultry.
 

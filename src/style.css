@@ -1111,3 +1111,61 @@ html {
   color: #cff1da;
   font-variant-numeric: tabular-nums;
 }
+#cookPreview {
+  display: block;
+  border-top: 1px solid #d6e0d5;
+  padding: 14px 0 8px;
+  margin: 10px 0 0;
+  letter-spacing: 0;
+  color: #28382e;
+}
+#cookPreview small {
+  color: #42604a;
+  background: #e4ecdf;
+}
+#previewTimes {
+  margin-top: 12px;
+  font-size: 13px;
+}
+#nearTime {
+  font-size: 23px;
+  color: #17543b;
+  white-space: nowrap;
+  letter-spacing: -0.6px;
+}
+#comparisonTimes {
+  font-size: 13px;
+  line-height: 1.45;
+  color: #22513c;
+  margin: 5px 0;
+}
+#sectionView {
+  display: block;
+  width: 100%;
+  max-width: 420px;
+  margin: 6px auto;
+  fill: #273a31;
+  font-family: Arial, sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+#cookPreview p {
+  font-size: 12px;
+  line-height: 1.45;
+  margin: 5px 0;
+}
+#cookPreview #modelWarning {
+  color: #884813;
+}
+#tradeoff #speed {
+  border-top: 1px solid #d6e0d5;
+  padding-top: 10px;
+}
+#prediction[aria-busy="true"] {
+  visibility: hidden;
+}
+#cookPreview #previewStatus:not(:empty) {
+  min-height: 36px;
+}
+#cookPreview #exactTimes {
+  color: #394b40;
+}

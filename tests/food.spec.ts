@@ -78,3 +78,68 @@ test("interrupted chicken session restores its selection without restarting", as
   await expect(page.locator("#centerTarget")).toHaveText("165.0°F");
   await expect(page.locator("#state")).toHaveText("Idle");
 });
+
+test("slider predicts simulated fan benefit, depth peaks and exact arrival without starting", async ({
+  page,
+}) => {
+  await page.selectOption("#preset", "steak");
+  await expect(page.locator("#exactTimes")).toContainText("63.9 min", {
+    timeout: 15000,
+  });
+  await expect(page.locator("#exactTimes")).toContainText("57.6 min");
+  await expect(page.locator("#sectionView")).toContainText("131.2°F");
+  await expect(page.locator("#assumptions")).toContainText("Hypothetical");
+  await expect(page.locator("#modelWarning")).toContainText("fallback");
+  await page.locator("#boost").press("Home");
+  await expect(page.locator("#comparisonTimes")).toContainText(
+    "Similar timing",
+    { timeout: 15000 },
+  );
+  await expect(page.locator("#exactTimes")).toContainText("Not reached in 4 h");
+  await page.click("#c");
+  await expect(page.locator("#sectionView")).toContainText("°C");
+  await expect(page.locator("#state")).toHaveText("Idle");
+  await page.selectOption("#preset", "standard");
+  await page.fill("#thickness", "0");
+  await expect(page.locator("#cookPreview")).toBeHidden();
+});
+
+test("compares matching pot calibrations instead of estimating extra cooling", async ({
+  page,
+}) => {
+  await page.evaluate(() => {
+    const prefix = "sous-speed:v2:demo";
+    const base = {
+      container: "Tub",
+      litres: 10,
+      rate: 0.56,
+      gradient: 0.02,
+      lid: false,
+      sleeve: false,
+      fan: false,
+    };
+    localStorage.setItem(
+      prefix + "baths2",
+      JSON.stringify({
+        off: base,
+        wrong: { ...base, fan: true, lid: true, rate: 0.65 },
+        on: { ...base, fan: true, rate: 0.91 },
+      }),
+    );
+    localStorage.setItem(prefix + "selected2", JSON.stringify("off"));
+  });
+  await page.reload();
+  await page.click("[data-page=cook]");
+  await expect(page.locator("#assumptions")).toContainText(
+    "Matching calibration (0.93°F/min)",
+    { timeout: 15000 },
+  );
+  await page.selectOption("#pot", "on");
+  await expect(page.locator("#comparisonTimes")).toContainText("Fan off", {
+    timeout: 15000,
+  });
+  await expect(page.locator("#assumptions")).toContainText(
+    "Matching calibration (0.58°F/min)",
+  );
+  await expect(page.locator("#state")).toHaveText("Idle");
+});

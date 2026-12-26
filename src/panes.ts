@@ -64,6 +64,20 @@ export function panes(mock: boolean) {
 <input id="boost" type="range" min="8" max="18" step="1" value="10" aria-describedby="speed">
 <div class="row ends"><span>Most even</span><span>Fastest</span></div>
 <div class="temperatures"><div>Center target<b id="centerTarget"></b></div><div>¼″ peak goal<b id="outerGoal"></b></div><div>Bath cap<b id="bathCap"></b></div></div>
+<section id="cookPreview" hidden aria-label="Cooking simulation">
+<div class="row"><strong id="previewTitle">Cook estimate</strong><small>Simulation</small></div>
+<p id="previewStatus" role="status"></p>
+<div id="prediction" hidden>
+<div class="row" id="previewTimes"><span id="timeGoal"></span><b id="nearTime"></b></div>
+<div id="comparisonTimes"></div><p id="exactTimes"></p>
+<svg viewBox="0 0 300 116" id="sectionView" role="img" aria-label="Predicted peak temperature by depth">
+<defs><linearGradient id="heatBands" x1="0" y1="0" x2="0" y2="1"></linearGradient></defs>
+<path d="M6 57Q6 18 29 16Q63 13 108 17Q140 17 142 51Q146 89 121 98Q96 104 31 100Q5 99 6 57Z" fill="url(#heatBands)" stroke="#814332" stroke-width="1.4"/>
+<g id="peakLabels"></g>
+</svg>
+<p id="modelWarning"></p>
+</div>
+<p id="assumptions"></p></section>
 <p id="speed"></p>
 </div>
 <p class="foodNote"><span id="foodSafety"></span> <a href="https://www.foodsafety.gov/food-safety-charts/safe-minimum-internal-temperatures" target="_blank" rel="noopener">USDA guidance</a></p>

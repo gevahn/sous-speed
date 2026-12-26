@@ -12,6 +12,12 @@ export type Scenario = {
   variant: number;
 };
 export type Options = {
+  preview?: {
+    bath: MeasuredBath;
+    cooling: number;
+    diffusivity: number;
+    peaks: number[];
+  };
   tuning?: { capMinutes: number; rampFraction: number };
   measuredBath?: MeasuredBath;
   target?: number;
@@ -42,9 +48,10 @@ export function simulate(
   method: "constant" | "baseline" | "planner",
   opts: Options = {},
 ) {
-  const measured = opts.measuredBath;
+  const measured = opts.preview?.bath ?? opts.measuredBath;
   if (
     measured &&
+    !opts.preview &&
     (litres !== measured.litres ||
       Math.abs(fahrenheit(opts.target ?? 55) - 130) > 1e-6)
   )
@@ -67,7 +74,9 @@ export function simulate(
     steak: opts.steak,
     simulationTuning: opts.tuning,
     boost,
+    diffusivity: opts.preview?.diffusivity,
     cooling:
+      opts.preview?.cooling ??
       measured?.controllerRate ??
       (loss * (1 + 0.04 * (target - 60)) * 108) / 4184 / litres,
   };
@@ -91,12 +100,16 @@ export function simulate(
   const gap = opts.gap ?? [0, 5, 30, 120][variant % 4],
     mode = opts.mode ?? variant % 3;
   // Simulated placement is known. Select the nearest embedded channel once.
-  const locked = opts.steak
-    ? Math.max(
-        0,
-        Math.min(5, Math.round(opts.offset ?? (variant % 5 === 4 ? -0.7 : 1))),
-      )
-    : undefined;
+  const locked =
+    opts.steak || opts.preview
+      ? Math.max(
+          0,
+          Math.min(
+            5,
+            Math.round(opts.offset ?? (variant % 5 === 4 ? -0.7 : 1)),
+          ),
+        )
+      : undefined;
   const sample = (x: number) => {
     const j = Math.min(n - 0.00001, Math.abs(x) / dx),
       i = Math.floor(j);
@@ -121,7 +134,8 @@ export function simulate(
           (opts.noise ?? 0.035) * Math.sin(i * 3.2 + t + (opts.seed ?? 0))
         );
       });
-      if (opts.steak) readings = readings.map((v) => Math.round(v * 20) / 20);
+      if (opts.steak || opts.preview)
+        readings = readings.map((v) => Math.round(v * 20) / 20);
       core =
         locked === undefined
           ? Math.min(...readings.slice(0, 6))
@@ -148,7 +162,7 @@ export function simulate(
           bath:
             measured && opts.unit === "F"
               ? celsius(Math.round(fahrenheit(bath) * 10) / 10)
-              : opts.steak
+              : opts.steak || opts.preview
                 ? Math.round(bath * 10) / 10
                 : bath,
           t: readings,
@@ -201,6 +215,11 @@ export function simulate(
             ),
           );
     bath += (power - drain) / (4184 * litres);
+    if (opts.preview) {
+      const peaks = opts.preview.peaks;
+      for (let i = 0; i < a.length; i++)
+        peaks[i] = Math.max(peaks[i] ?? start, a[i]);
+    }
     peak = Math.max(peak, a[0]);
     band = Math.max(band, sample(half - 0.00635));
     if (!arrival && a[0] >= target - 1 / 1.8) arrival = t + 1;

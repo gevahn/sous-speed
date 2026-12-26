@@ -12,6 +12,7 @@ import { CoreTracker, coreIndex, coldest } from "./control/core";
 import { probe, sameProbeSample } from "./protocol/probe";
 import { Cmd, nanoFaults, value } from "./protocol/nano";
 import { celsius, fahrenheit, temperature } from "./temperature";
+import { renderPreview } from "./previewPanel";
 import { measuredBath } from "./sim/measuredBath";
 import { simulator } from "./sim/devices";
 import { curve, coolingAt } from "./control/cooling";
@@ -1501,6 +1502,37 @@ function renderFlow() {
             : boost <= 12
               ? "Balanced"
               : "Faster";
+  const reference = mock && steak;
+  const bath = reference ? undefined : ui.pots[pot];
+  const paired =
+    bath &&
+    Object.values(ui.pots).find(
+      (b) =>
+        b.container === bath.container &&
+        b.litres === bath.litres &&
+        b.lid === bath.lid &&
+        b.sleeve === bath.sleeve &&
+        b.fan !== bath.fan,
+    );
+  renderPreview(
+    !field("cook").hidden &&
+      !field("recipe").hidden &&
+      configured &&
+      cfg.target > celsius(41) &&
+      (!chicken || cfg.target >= celsius(165)) &&
+      (!steak || mock || !!matchingBath())
+      ? {
+          cfg,
+          bath,
+          paired,
+          reference,
+          inch: field("thickness").valueAsNumber || 1.5,
+          litres: field("litres").valueAsNumber,
+          unit: !mock && control?.nano.unit === 0 ? "C" : "F",
+        }
+      : undefined,
+    scale,
+  );
   const activeSlider = !!cfg.boost && !j?.cal;
   const requested = cfg.target + cfg.boost / 1.8;
   show("balance", activeSlider ? balance : j?.cal ? "Calibrating" : "Constant");
@@ -2305,6 +2337,19 @@ if (mock) {
     link.href = "?mock=1&bath=1";
     link.textContent = "Compare steak simulations →";
     el("note").after(link);
+  }
+  if (
+    params.get("preview") === "1" &&
+    !recover &&
+    !pauseReason &&
+    !stopPending
+  ) {
+    ui.tab("cook");
+    field("preset").value = "steak";
+    field("preset").dispatchEvent(new Event("change", { bubbles: true }));
+    requestAnimationFrame(() =>
+      field("tradeoff").scrollIntoView({ block: "start" }),
+    );
   }
   void connect(false);
   void connect(true);
