@@ -52,6 +52,7 @@ test("feedback reaches Hold and never reboosts", async ({ page }) => {
   await start(page);
   await page.clock.runFor(120000);
   await page.click("#insert");
+  await expect(page.locator("#pinStatus")).toContainText("Locked T");
   await page.clock.runFor(180000);
   await expect(page.locator("#phase")).toHaveText("Hold");
   await expect(page.locator("#read")).toHaveText("131.0°F");
@@ -196,4 +197,63 @@ test("disconnected cooldown links to the cooker", async ({ page }) => {
   await expect(page.locator("#heat")).toBeDisabled();
   await expect(page.locator("#fit")).toContainText("Connect the Nano");
   await expect(page.locator("#potConnect")).toBeVisible();
+});
+test("lock a core channel through reconnect, Hold and target-only resume", async ({
+  page,
+}) => {
+  await open(page);
+  await start(page);
+  await page.clock.runFor(120000);
+  await page.click("#channel4");
+  await expect(page.locator("#insert")).toContainText("Lock T5");
+  await page
+    .locator("#corePanel")
+    .screenshot({ path: "test-results/lock.png" });
+  await page.click("#insert");
+  await expect(page.locator("#channel0")).toBeDisabled();
+  await expect(page.locator("#lockState")).toHaveText("Locked T5");
+  await expect(page.locator(".tabs + #instruments #dot4")).toHaveClass(
+    /pinned/,
+  );
+  await expect(page.locator("#dot0")).toHaveClass(/cold/);
+  await expect(page.locator("#coldSpot")).toContainText("Coldest T1");
+  await page.click("[data-page=manual]");
+  await expect(page.locator(".tabs + #instruments #pinStatus")).toHaveText(
+    "Locked T5",
+  );
+  await page.click("#c");
+  await expect(page.locator("#coldSpot")).toContainText("°C");
+  await expect(page.locator("#mapLock")).toContainText("°C");
+  await page
+    .locator("#instruments")
+    .screenshot({ path: "test-results/map.png" });
+  await page.click("[data-page=cook]");
+  await page.click("#probe");
+  await page.clock.runFor(3000);
+  await expect(page.locator("#coreHelp")).toContainText("unavailable");
+  await expect(page.locator("#probeDots .cold")).toHaveCount(0);
+  await page.click("#probe");
+  await page.clock.runFor(180000);
+  await expect(page.locator("#sensor")).toContainText("Locked T5");
+  await expect(page.locator("#phase")).toHaveText("Hold");
+  await page.reload();
+  await page.clock.runFor(3000);
+  await expect(page.locator("#resumeButton")).toContainText("T5");
+  await page.click("#resumeButton");
+  await expect(page.locator("#lockState")).toHaveText("Locked T5");
+  await page.clock.runFor(5000);
+  await page.click("#finish");
+  await expect(page.locator("#corePanel")).toBeHidden();
+  const history = await page.evaluate(() =>
+    JSON.parse(localStorage.getItem("sous-speed:v2:demohistory")!),
+  );
+  for (const h of history) {
+    const rows = h.lines.slice(1).map((line: string) => line.split(","));
+    const col = h.lines[0].split(",").indexOf("lockedCoreSensor");
+    expect(rows.filter((r: string[]) => r[col]).length).toBeGreaterThan(0);
+    for (const row of rows)
+      if (row[col] && row[9]) expect([row[9], row[col]]).toEqual(["5", "5"]);
+  }
+  await page.click("#begin");
+  await expect(page.locator("#lockState")).toContainText("Suggested");
 });

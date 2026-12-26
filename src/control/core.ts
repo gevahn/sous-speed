@@ -9,6 +9,18 @@ export function coldest(t: number[], limit = 6) {
   return best;
 }
 
+// A missing or excluded locked channel is an invalid sample. Never substitute a different channel.
+export function coreIndex(t: number[], limit = 6, locked?: number) {
+  if (locked === undefined) return coldest(t, limit);
+  return Number.isInteger(locked) &&
+    locked >= 0 &&
+    locked < Math.min(6, limit) &&
+    t[locked] >= -20 &&
+    t[locked] <= 100
+    ? locked
+    : -1;
+}
+
 export class CoreTracker {
   value?: number;
   at = 0;

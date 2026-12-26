@@ -8,7 +8,7 @@ import {
 } from "./ble/link";
 import { NanoClient } from "./ble/NanoClient";
 import { Override, Supervisor } from "./control/Supervisor";
-import { CoreTracker } from "./control/core";
+import { CoreTracker, coreIndex, coldest } from "./control/core";
 import { probe } from "./protocol/probe";
 import { Cmd, nanoFaults, value } from "./protocol/nano";
 import { celsius, fahrenheit, temperature } from "./temperature";
@@ -172,7 +172,7 @@ function sample(b: Uint8Array) {
   log("PROBE", b);
   core = undefined;
   try {
-    const p = probe(b),
+    const p = probe(b, job?.locked),
       now = Date.now();
     if (last) longest = Math.max(longest, (now - last) / 1000);
     last = now;
@@ -180,7 +180,11 @@ function sample(b: Uint8Array) {
     if (!p.mode && (!job || job.cal || usable)) core = p.t[p.core];
     show(
       "sensor",
-      !usable ? tracker.reason : p.low ? "Low battery" : "· T" + (p.core + 1),
+      !usable
+        ? tracker.reason
+        : p.low
+          ? "Low battery"
+          : (job?.locked === undefined ? "· T" : "Locked T") + (p.core + 1),
     );
     badge(true, p.mode ? "Check mode" : "Online");
   } catch {
@@ -383,6 +387,8 @@ async function connect(
   try {
     if (!mock) d ??= await choose(isProbe, input("all").checked);
     if (isProbe && d) {
+      if (job?.locked !== undefined && probeId !== d.id)
+        throw Error("Reconnect the original probe to keep the locked core.");
       if (probeId !== d.id) {
         lastProbeFrame = undefined;
         tracker = new CoreTracker();
@@ -736,7 +742,7 @@ show(
   "note",
   mock
     ? "Simulation · No Bluetooth commands are sent."
-    : "Close the Anova app before connecting. Use plain water only.",
+    : "Close the Anova app before connecting. Stay nearby during a cook.",
 );
 type Job = {
   cfg: Setup;
@@ -747,6 +753,8 @@ type Job = {
   start: number;
   lastWrite: number;
   lastStep: number;
+  locked?: number;
+  preferred?: number;
 
   cal: string;
 };
@@ -772,6 +780,9 @@ function observe(p: ReturnType<typeof probe>, now: number) {
     pauseFlow("No valid probe reading for 30 seconds", true);
   const prior = tracker.reason;
   const usable = tracker.read(p.t[p.core], p.mode, p.prediction, now);
+  if (job?.locked !== undefined && p.core < 0)
+    tracker.reason =
+      "Locked T" + (job.locked + 1) + " unavailable. Check placement.";
   if (tracker.reason && tracker.reason !== prior) log(tracker.reason);
   if (
     usable &&
@@ -824,6 +835,7 @@ function logRow(state: string) {
     t ? tracker.reason : "No fresh packet",
     job?.feedback.fit?.source,
     job?.feedback.fit?.good,
+    job?.locked === undefined ? "" : job.locked + 1,
   ]);
   sent = undefined;
   alerts = "";
@@ -842,6 +854,7 @@ function endSession(reason: string) {
   pauseReason = "";
   ui.save("paused", "");
   ui.save("resumeFood", null);
+  ui.save("coreLock", null);
   ui.save("active", null);
   show("eta", "—");
   show("guide", reason);
@@ -1047,7 +1060,110 @@ function renderCooldown() {
       : [cooldownResult, text].filter(Boolean).join(" ");
   if (field("fit").textContent !== message) show("fit", message);
 }
+function lockCore(j: Job, index: number) {
+  if (
+    !latest ||
+    coreIndex(latest.t, latest.meatCount, index) < 0 ||
+    !connected ||
+    !tracker.usable ||
+    tracker.at !== last ||
+    Date.now() - last >= 10000
+  )
+    return false;
+  const next = new CoreTracker();
+  if (!next.read(latest.t[index], latest.mode, latest.prediction, last))
+    return false;
+  j.locked = index;
+  tracker = next;
+  latest.core = index;
+  core = latest.t[index];
+  show("sensor", "Locked T" + (index + 1));
+  ui.save("coreLock", { probeId, index });
+  log("Core locked to T" + (index + 1));
+  return true;
+}
+function renderCore(j: Job | undefined) {
+  field("corePanel").hidden = !j || !!j.cal;
+  if (!j || j.cal) return;
+  const fixed = j.locked !== undefined;
+  const p = connected && Date.now() - last < 10000 ? latest : undefined;
+  const choice = j.locked ?? j.preferred ?? p?.core;
+  const label = choice !== undefined && choice >= 0 ? "T" + (choice + 1) : "—";
+  show(
+    "lockState",
+    (fixed
+      ? "Locked "
+      : j.preferred !== undefined
+        ? "Selected "
+        : "Suggested ") + label,
+  );
+  const available =
+    p &&
+    !p.mode &&
+    p.prediction > 0 &&
+    choice !== undefined &&
+    coreIndex(p.t, p.meatCount, choice) >= 0;
+  const other = p ? coldest(p.t, p.meatCount) : -1;
+  show(
+    "coreHelp",
+    fixed
+      ? !available
+        ? "Locked channel unavailable. Check probe placement. The app won't switch sensors."
+        : p && other >= 0 && p.t[choice!] - p.t[other] > 5 / 1.8
+          ? "T" +
+            (other + 1) +
+            " reads colder. Check placement. The core stays on " +
+            label +
+            "."
+          : "Tracking " +
+            label +
+            " for this cook. End the session to change the sensor."
+      : "T1 is at the tip. Tap a sensor you know is in the meat. Air in the bag can make the coldest reading misleading.",
+  );
+  for (let i = 0; i < 6; i++) {
+    const valid = !!p && !p.mode && coreIndex(p.t, p.meatCount, i) >= 0;
+    const button = field("channel" + i);
+    button.disabled = fixed || !valid;
+    button.setAttribute("aria-pressed", String(i === choice));
+    show("reading" + i, valid ? scale.format(p!.t[i]) : "—");
+  }
+  field("autoCore").hidden = fixed || j.preferred === undefined;
+  show("insert", "Food added · Lock " + label);
+  return !!available;
+}
+function renderDiagram() {
+  const p =
+    connected && latest && !latest.mode && Date.now() - last <= 10000
+      ? latest
+      : undefined;
+  const cold = p && p.prediction ? coldest(p.t, p.meatCount) : -1;
+  const fixed = job?.locked;
+  for (let i = 0; i < 8; i++) {
+    const dot = el("dot" + i);
+    dot.classList.toggle("cold", i === cold);
+    dot.classList.toggle("pinned", i === fixed);
+    dot.classList.toggle("outside", !p || i >= p.meatCount);
+  }
+  show(
+    "coldSpot",
+    p && cold >= 0
+      ? "Coldest T" + (cold + 1) + " · " + scale.format(p.t[cold])
+      : p
+        ? "Check insertion"
+        : "Waiting for probe",
+  );
+  show("pinStatus", fixed === undefined ? "No lock" : "Locked T" + (fixed + 1));
+  show(
+    "mapLock",
+    fixed === undefined
+      ? ""
+      : p && tracker.usable
+        ? "Core " + scale.format(p.t[fixed])
+        : "Core unavailable",
+  );
+}
 function renderFlow() {
+  renderDiagram();
   const j = job,
     cfg = j?.cfg ?? config(),
     pot = field("pot").value;
@@ -1225,7 +1341,9 @@ function renderFlow() {
   field("dial").hidden = !mock || !j || !!j.cal;
   field("dial").disabled = blocked;
   field("insert").hidden = !j || !!j.cal || j.stage !== "Preheat";
+  const hasChannel = renderCore(j);
   field("insert").disabled =
+    !hasChannel ||
     !fresh ||
     !good ||
     !since ||
@@ -1279,7 +1397,24 @@ function renderFlow() {
     resumeTarget === null ||
     !eligible() ||
     deviceId !== ui.get("device", "");
-  field("resumeButton").disabled = !good || !fresh;
+  const savedLock = ui.get<{ probeId: string; index: number } | null>(
+    "coreLock",
+    null,
+  );
+  const needsOriginal =
+    savedLock &&
+    (probeId !== savedLock.probeId ||
+      !latest ||
+      coreIndex(latest.t, latest.meatCount, savedLock.index) < 0);
+  field("resumeButton").disabled = !good || !fresh || !!needsOriginal;
+  if (!savedLock) show("resumeButton", "Resume at target");
+  if (!field("resumeButton").hidden && savedLock)
+    show(
+      "resumeButton",
+      needsOriginal
+        ? "Reconnect original probe · Check T" + (savedLock.index + 1)
+        : "Resume at target · Locked T" + (savedLock.index + 1),
+    );
   if (j && !j.cal) {
     let guide =
       j.stage === "Preheat"
@@ -1389,8 +1524,6 @@ function begin(cal = "", resume = false) {
     audio ??= new AudioContext();
     void audio.resume();
   }
-  pauseReason = "";
-  ui.save("paused", "");
   const j: Job = {
     cfg,
     set,
@@ -1402,9 +1535,23 @@ function begin(cal = "", resume = false) {
     feedback: session(),
     notice: "",
   };
+  if (resume) {
+    const saved = ui.get<{ probeId: string; index: number } | null>(
+      "coreLock",
+      null,
+    );
+    if (
+      !latest ||
+      (saved && saved.probeId !== probeId) ||
+      !lockCore(j, saved?.index ?? latest.core)
+    )
+      return;
+  } else ui.save("coreLock", null);
+  pauseReason = "";
+  ui.save("paused", "");
   job = j;
   coolPoints = [];
-  trackingAt = 0;
+  trackingAt = resume ? Date.now() : 0;
   ui.save("active", cfg);
   ui.save("resumeFood", cal ? null : cfg);
   ui.save("device", deviceId);
@@ -1528,6 +1675,7 @@ function tick() {
     bath: water,
     t: latest.t,
     meatCount: latest.meatCount,
+    locked: j.locked,
     readback: bathAt > j.lastWrite ? actual : undefined,
     bathTime: (bathAt - trackingAt) / 1000,
   };
@@ -1659,10 +1807,32 @@ function setupFlow() {
   };
   field("abort").onclick = () => void stop();
   field("finish").onclick = () => void stop();
+  for (let i = 0; i < 6; i++)
+    field("channel" + i).onclick = () => {
+      if (job && !job.cal && job.stage === "Preheat") {
+        job.preferred = i;
+        renderFlow();
+      }
+    };
+  field("autoCore").onclick = () => {
+    if (job && job.stage === "Preheat") {
+      job.preferred = undefined;
+      renderFlow();
+    }
+  };
   field("insert").onclick = () => {
-    if (job) {
+    if (
+      job &&
+      !job.cal &&
+      job.stage === "Preheat" &&
+      !field("insert").disabled &&
+      latest &&
+      lockCore(job, job.preferred ?? latest.core)
+    ) {
       job.stage = "Boost";
       trackingAt = Date.now();
+      logRow("Core locked");
+      render();
       tick();
     }
   };

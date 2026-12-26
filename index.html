@@ -36,8 +36,8 @@
       <article id="scaleCard" hidden>
         <strong>Match the Nano display</strong>
         <p>
-          Which reading matches the current water temperature on the Nano?
-          This browser remembers your choice for this cooker.
+          Which reading matches the current water temperature on the Nano? This
+          browser remembers your choice for this cooker.
         </p>
         <button id="scaleF"></button> <button id="scaleC"></button>
         <p>
@@ -48,27 +48,72 @@
         <button id="diagLink">Bluetooth diagnostics ↓</button
         ><span id="nProgress"></span><span id="pProgress"></span>
       </div>
-      <div class="grid">
+      <div id="instruments">
         <article>
-          <div class="row">
-            <i></i>Water bath <small id="ns">Offline</small>
-          </div>
+          <div class="row"><i></i>Nano <small id="ns">Offline</small></div>
           <h2 id="water">—</h2>
-          <p>Anova Nano <span id="unit"></span></p>
+          <p>Water bath <span id="unit"></span></p>
           <img src="./nano.svg" alt="" /><button id="nano">
             Connect cooker
           </button>
         </article>
         <article>
           <div class="row">
-            <i class="blue"></i>Core <small id="ps">Offline</small>
+            <i class="blue"></i>Probe <small id="ps">Offline</small>
           </div>
           <h2 id="core">—</h2>
-          <p>Combustion <span id="sensor"></span></p>
+          <p>Core <span id="sensor"></span></p>
           <img src="./probe.svg" alt="" /><button id="probe">
             Connect probe
           </button>
         </article>
+        <article id="probeMap">
+          <div class="row">
+            Probe position <small id="pinStatus">No lock</small>
+          </div>
+          <svg
+            viewBox="0 0 332 60"
+            role="img"
+            aria-label="Probe diagram from T1 at the tip to T8 at the handle"
+          >
+            <defs>
+              <linearGradient id="steel" x2="0" y2="1">
+                <stop stop-color="#868e91" />
+                <stop offset=".38" stop-color="#fcfdfb" />
+                <stop offset=".75" stop-color="#bcc2c4" />
+                <stop offset="1" stop-color="#808888" />
+              </linearGradient>
+              <linearGradient id="handle" x2="0" y2="1">
+                <stop stop-color="#b76b08" />
+                <stop offset=".3" stop-color="#ffda5b" />
+                <stop offset=".8" stop-color="#eba20f" />
+                <stop offset="1" stop-color="#ab6510" />
+              </linearGradient>
+            </defs>
+            <path
+              d="M3 37L23 31H247V43H23Z"
+              fill="url(#steel)"
+              stroke="#7a8281"
+            />
+            <rect
+              x="239"
+              y="25"
+              width="89"
+              height="24"
+              rx="8"
+              fill="url(#handle)"
+              stroke="#b87710"
+            />
+            <path d="M245 26V48M316 26V48" stroke="#705426" stroke-width="2" />
+            <g id="probeDots"></g>
+          </svg>
+          <div class="mapKey">
+            <span id="coldSpot">Waiting for probe</span
+            ><span id="mapLock"></span>
+          </div>
+        </article>
+      </div>
+      <div class="grid">
         <article class="control">
           <div class="row">Cooker controls <small id="state">Idle</small></div>
           <label for="target"

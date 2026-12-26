@@ -1,4 +1,4 @@
-import { coldest } from "./core";
+import { coreIndex } from "./core";
 // Fourier modes of a symmetric slab. The extrapolated boundary is k/h beyond the face.
 export const SENSOR_PITCH_MM: number | null = null;
 export type Reading = {
@@ -6,11 +6,12 @@ export type Reading = {
   bath: number;
   t: number[];
   meatCount?: number;
+  locked?: number;
   readback?: number;
   bathTime?: number;
 };
 export function observedCore(row: Reading) {
-  const i = coldest(row.t, row.meatCount);
+  const i = coreIndex(row.t, row.meatCount, row.locked);
   if (i < 0) throw Error("No usable in-meat temperature");
   return row.t[i];
 }
@@ -97,7 +98,7 @@ function warmFit(
   return {
     source: "warm" as const,
     mm,
-    offset: coldest(last.t, last.meatCount),
+    offset: coreIndex(last.t, last.meatCount, last.locked),
     pitch: 0,
     start: cores[0],
     modes,
@@ -179,6 +180,8 @@ export function estimate(
       bestCenter = 0,
       local = Infinity;
     function candidate(center: number, step: number) {
+      if (last.locked !== undefined && Math.abs(center - last.locked) > 0.5)
+        return;
       let sum = 0,
         dot = 0,
         norm = 1.5;
@@ -211,7 +214,7 @@ export function estimate(
         residual +
         pitchPenalty +
         (hint ? 0.035 : 0.0001) * (width - (hint || 38.1)) ** 2 +
-        0.15 * (center - 1) ** 2;
+        0.15 * (center - (last.locked ?? 1)) ** 2;
       if (score < local) {
         local = score;
         bestStep = step;
@@ -248,7 +251,11 @@ export function estimate(
         if (step >= 2 && step <= 20) candidate(c, step);
       }
     }
-    for (let center = -1; center <= 3; center += 0.5)
+    for (
+      let center = last.locked === undefined ? -1 : last.locked - 0.5;
+      center <= (last.locked === undefined ? 3 : last.locked + 0.5);
+      center += 0.5
+    )
       for (let step = 4; step <= 20; step++) candidate(center, step);
     if (hint === width || local < best + 3) {
       for (const scale of [0.2, 0.04, 0.008]) {

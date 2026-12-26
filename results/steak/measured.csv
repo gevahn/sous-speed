@@ -31,7 +31,7 @@ replicate,current,35,1.25,3,1.3e-7,1,862.27,138.400,44.167,65.000,58.467,63.883,
 diffusivity,current,30,1,0,1.1e-7,1,862.27,138.400,54.167,75.500,68.583,74.750,130.300,131.302,,false
 diffusivity,current,30,1,0,1.2e-7,1,862.27,138.400,48.167,69.500,63.417,70.067,130.193,131.105,,false
 diffusivity,current,30,1,0,1.4e-7,1,862.27,138.400,40.167,61.500,54.533,59.717,130.331,131.127,Center estimate uncertain. Check the probe angle.,false
-diffusivity,current,30,1,0,1.5e-7,1,862.27,138.400,1.167,22.500,88.250,,130.000,130.000,,false
+diffusivity,current,30,1,0,1.5e-7,1,862.27,138.400,36.167,57.500,51.467,57.183,130.203,130.935,,true
 power,current,30,1,0,1.3e-7,1,750,138.400,44.167,65.500,58.467,63.883,130.331,131.187,Center estimate uncertain. Check the probe angle.,false
 cooling,current,30,1,0,1.3e-7,0.5,862.27,138.400,44.167,60.333,58.250,62.833,130.712,131.397,Bath is lagging the ramp. Check the fan and add ice gradually.,false
 cooling,current,30,1,0,1.3e-7,0.75,862.27,138.400,44.167,65.500,58.433,63.783,130.348,131.202,Center estimate uncertain. Check the probe angle.,false
@@ -68,7 +68,7 @@ replicate,candidate,35,1.25,3,1.3e-7,1,862.27,141.800,35.500,58.500,53.950,59.48
 diffusivity,candidate,30,1,0,1.1e-7,1,862.27,141.800,44.500,67.500,62.783,68.650,130.256,131.536,,false
 diffusivity,candidate,30,1,0,1.2e-7,1,862.27,141.800,39.500,62.500,58.100,64.067,130.201,131.369,,false
 diffusivity,candidate,30,1,0,1.4e-7,1,862.27,141.800,32.500,55.500,50.033,54.550,130.373,131.392,,true
-diffusivity,candidate,30,1,0,1.5e-7,1,862.27,141.800,1.000,24.000,87.183,,130.000,130.000,,false
+diffusivity,candidate,30,1,0,1.5e-7,1,862.27,141.800,29.000,52.000,47.383,52.383,130.228,131.169,,true
 power,candidate,30,1,0,1.3e-7,1,750,141.800,36.000,59.000,53.550,58.283,130.368,131.464,,true
 cooling,candidate,30,1,0,1.3e-7,0.5,862.27,141.800,36.000,45.667,52.700,55.867,131.592,132.302,Bath is lagging the ramp. Check the fan and add ice gradually.,false
 cooling,candidate,30,1,0,1.3e-7,0.75,862.27,141.800,36.000,59.000,53.500,58.050,130.460,131.497,,true

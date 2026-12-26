@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { coldest, CoreTracker } from "./src/control/core";
+import { coreIndex, CoreTracker } from "./src/control/core";
 import {
   estimate,
   sampleInterval,
@@ -28,7 +28,10 @@ for (const line of lines) {
   if (!origin) origin = now;
   const values = t.map(Number),
     meatCount = Number(get("meatCount") || 6),
-    core = coldest(values, meatCount);
+    locked = get("lockedCoreSensor")
+      ? Number(get("lockedCoreSensor")) - 1
+      : undefined,
+    core = coreIndex(values, meatCount, locked);
   if (
     !tracker.read(
       values[core],
@@ -50,6 +53,7 @@ for (const line of lines) {
     bath: +get("bath"),
     t: values,
     meatCount,
+    locked,
   });
   const fit = estimate(history);
   prior = fit;

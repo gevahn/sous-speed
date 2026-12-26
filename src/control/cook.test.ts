@@ -20,7 +20,10 @@ it("chooses the coldest interior channel even when the firmware and exterior are
     core: 4,
     meatCount: 6,
   });
+  expect(probe(frame, 2).core).toBe(2);
+  expect(probe(frame, 0).core).toBe(0);
   frame[22] = 1 << 4;
+  expect(probe(frame, 4).core).toBe(-1);
   expect(probe(frame).core).toBe(2);
   expect(coldest([NaN, 120, 46, 40], 3)).toBe(2);
   expect(coldest([NaN, 120])).toBe(-1);
@@ -129,4 +132,23 @@ it("fits a nonuniform first frame from core history and rejects a cooling excurs
       { ...history[6], time: 210, t: [28, 36, 37, 38, 39, 40, 24, 20] },
     ]).good,
   ).toBe(false);
+});
+
+it("keeps a warm fit on the same sensor when a tip cools in air", () => {
+  const rows: Reading[] = [0, 10, 20, 30, 60].map((time) => {
+    const c = 60 - 28 * Math.exp(-time / 340);
+    return {
+      time,
+      bath: 60,
+      locked: 4,
+      meatCount: 6,
+      t: [time >= 30 ? 12 : 51, 47, 44, 41, c, 40, 30, 27],
+    };
+  });
+  const fit = estimate(rows);
+  expect(fit.source).toBe("warm");
+  expect(fit.good).toBe(true);
+  expect(fit.center).toBe(rows[4].t[4]);
+  expect(fit.offset).toBe(4);
+  expect(fit.tau).toBeCloseTo(340, 0);
 });

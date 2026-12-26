@@ -90,6 +90,13 @@ export function simulate(
     poor = false;
   const gap = opts.gap ?? [0, 5, 30, 120][variant % 4],
     mode = opts.mode ?? variant % 3;
+  // Simulated placement is known. Select the nearest embedded channel once.
+  const locked = opts.steak
+    ? Math.max(
+        0,
+        Math.min(5, Math.round(opts.offset ?? (variant % 5 === 4 ? -0.7 : 1))),
+      )
+    : undefined;
   const sample = (x: number) => {
     const j = Math.min(n - 0.00001, Math.abs(x) / dx),
       i = Math.floor(j);
@@ -115,7 +122,10 @@ export function simulate(
         );
       });
       if (opts.steak) readings = readings.map((v) => Math.round(v * 20) / 20);
-      core = Math.min(...readings.slice(0, 6));
+      core =
+        locked === undefined
+          ? Math.min(...readings.slice(0, 6))
+          : readings[locked];
     }
     const prior = set;
     if (method !== "constant" && (t - at >= 30 || t >= 5400)) {
@@ -142,6 +152,7 @@ export function simulate(
                 ? Math.round(bath * 10) / 10
                 : bath,
           t: readings,
+          locked,
           readback: round(set),
         },
         phase,

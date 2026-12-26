@@ -31,6 +31,7 @@ export function simulator(log: Log) {
       b[i] = Number(n & 255n);
       n >>= 8n;
     }
+    b[22] = (3 << 4) | (3 << 6); // T7 surface, T8 ambient
     b[23] = 2;
     const estimate = BigInt(Math.round((reading + 20) * 10)) << 45n;
     for (let i = 0; i < 7; i++)

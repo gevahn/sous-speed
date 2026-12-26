@@ -843,3 +843,179 @@ textarea {
 #modeInfo {
   font-weight: 600;
 }
+#corePanel {
+  border-block: 1px solid var(--edge);
+  padding: 16px 0;
+  margin-top: 14px;
+}
+#channels {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+#channels button {
+  padding: 9px 2px;
+  margin: 0;
+  font-size: 13px;
+}
+#channels b {
+  display: block;
+  margin-top: 4px;
+  font-size: 16px;
+}
+#channels button[aria-pressed="true"] {
+  background: #253b32;
+  color: white;
+  opacity: 1;
+}
+#autoCore {
+  margin-top: 10px;
+}
+@media (min-width: 700px) {
+  #channels {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+}
+
+#instruments {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1.45fr;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+#instruments article {
+  min-width: 0;
+  padding: 16px;
+}
+#instruments h2 {
+  margin-top: 8px;
+  font-size: 38px;
+  font-variant-numeric: tabular-nums;
+}
+#instruments p {
+  margin: 2px 0 4px;
+  max-width: 80%;
+}
+#instruments img {
+  right: 2%;
+  top: 22%;
+  height: 38%;
+}
+#instruments button {
+  padding: 11px 2px;
+}
+#probeMap {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
+#probeMap svg {
+  display: block;
+  width: 100%;
+  max-width: 430px;
+  margin: 10px auto 2px;
+}
+#probeDots text {
+  fill: #47514b;
+  font:
+    600 13px Arial,
+    sans-serif;
+}
+#probeDots .spot {
+  fill: #424d4e;
+  stroke: #fff;
+  stroke-width: 1.5px;
+}
+#probeDots .outside .spot {
+  fill: #acb1aa;
+}
+#probeDots .outside text {
+  fill: #828780;
+}
+#probeDots .cold .spot {
+  fill: #0579bb;
+  r: 7px;
+}
+#probeDots .cold text {
+  fill: #03699f;
+  font-weight: 800;
+}
+.lockRing {
+  fill: none;
+  stroke: none;
+}
+.pinned .lockRing {
+  stroke: #15704d;
+  stroke-width: 3px;
+}
+.mapKey {
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  font-size: 13px;
+  font-weight: 600;
+  color: #076ca6;
+  gap: 6px;
+}
+#mapLock {
+  color: #126244;
+}
+@media (min-width: 931px) {
+  .grid {
+    grid-template-columns: 1fr 1.8fr;
+  }
+  .control {
+    grid-column: 1;
+    grid-row: 1;
+  }
+  .chart {
+    grid-column: 2;
+    grid-row: 1;
+  }
+  .chart canvas {
+    height: 310px;
+  }
+}
+@media (max-width: 930px) {
+  #instruments {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+  #probeMap {
+    grid-column: 1/-1;
+  }
+}
+@media (max-width: 610px) {
+  #instruments article {
+    padding: 11px;
+  }
+  #instruments .row {
+    font-size: 14px;
+    gap: 4px;
+  }
+  #instruments .row small {
+    padding: 4px 5px;
+  }
+  #instruments h2 {
+    font-size: clamp(25px, 7.7vw, 36px);
+    letter-spacing: -1px;
+  }
+  #instruments img {
+    height: 31%;
+    top: 25%;
+    right: 1%;
+  }
+  #instruments p {
+    max-width: 100%;
+    font-size: 11px;
+  }
+  #instruments button {
+    margin-top: 6px;
+  }
+  #probeMap svg {
+    margin: 4px auto 0;
+  }
+  .mapKey {
+    font-size: 12px;
+  }
+}

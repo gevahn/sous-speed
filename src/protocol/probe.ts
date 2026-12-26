@@ -1,4 +1,4 @@
-import { coldest } from "../control/core";
+import { coreIndex } from "../control/core";
 export function temperatures(bytes: Uint8Array) {
   if (bytes.length !== 13) throw Error("Expected 13 bytes");
   let n = 0n;
@@ -8,7 +8,7 @@ export function temperatures(bytes: Uint8Array) {
     (_, i) => Number((n >> BigInt(13 * i)) & 8191n) / 20 - 20,
   );
 }
-export function probe(b: Uint8Array) {
+export function probe(b: Uint8Array, locked?: number) {
   if (b.length < 30) throw Error("Short probe status");
   const view = new DataView(b.buffer, b.byteOffset),
     t = temperatures(b.slice(8, 21));
@@ -16,7 +16,7 @@ export function probe(b: Uint8Array) {
     surface = 3 + ((b[22] >> 4) & 3),
     ambient = 4 + (b[22] >> 6),
     meatCount = Math.min(surface, ambient, 6),
-    core = coldest(t, meatCount);
+    core = coreIndex(t, meatCount, locked);
   let bits = 0n;
   for (let i = 29; i >= 23; i--) bits = bits * 256n + BigInt(b[i]);
   const read = (pos: number, width: number) =>

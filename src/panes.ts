@@ -50,6 +50,12 @@ export function panes(mock: boolean) {
 <p>Use the thickest part. Insert just past the middle. Choose a cap you can accept at the thinnest part. Tie uneven roasts and keep pieces apart. If you can’t reach the coldest point use a constant bath.</p></details>
 <p id="profile"></p><p id="remind" role="status"></p>
 <p id="limits"></p><div class="meta">Commanded setpoint <b id="suggest">—</b></div><div class="meta">Estimated time to target <b id="eta">—</b></div>
+<div id="corePanel" hidden>
+<div class="row">Core sensor <small id="lockState"></small></div>
+<p id="coreHelp"></p>
+<div id="channels" role="group" aria-label="Core sensor, tip to handle">${Array.from({ length: 6 }, (_, i) => `<button type="button" id="channel${i}">T${i + 1}<b id="reading${i}"></b></button>`).join("")}</div>
+<button id="autoCore" hidden>Use coldest again</button>
+</div>
 <p id="guide" role="status"></p>
 <button id="begin">Start automatic</button><button id="insert" hidden>Food added · Begin tracking</button><button hidden id="dial">Simulate knob override</button><button id="finish" hidden>End session and stop</button><button id="loss" hidden>Simulate cooker disconnect</button>
 <p>Reaching the target does not confirm pasteurization.</p>
@@ -86,7 +92,18 @@ export function panes(mock: boolean) {
 <article class="pane" id="logs" hidden><div class="row">Session logs</div><p>Stored on this device. CSV temperatures are in °C. Simulation and Bluetooth histories are separate.</p><div id="history"></div></article>`,
   );
   const field = (id: string) => document.getElementById(id) as HTMLInputElement;
+  field("probeDots").innerHTML = Array.from(
+    { length: 8 },
+    (_, i) => `<g id="dot${i}" transform="translate(${31 + 38 * i} 37)">
+    <text y="-22" text-anchor="middle">T${i + 1}</text>
+    <path d="M0 -18V-10" stroke="#b3b6ae"/>
+    <circle class="lockRing" r="10"/><circle class="spot" r="5.5"/>
+  </g>`,
+  ).join("");
   function tab(page: string) {
+    if (page === "cook" || page === "manual")
+      document.querySelector(".tabs")!.after(field("instruments"));
+    else field("scaleCard").before(field("instruments"));
     for (const id of ["cook", "cal", "logs"]) field(id).hidden = page !== id;
     for (const b of document.querySelectorAll<HTMLButtonElement>("[data-page]"))
       b.classList.toggle("chosen", b.dataset.page === page);
@@ -266,7 +283,7 @@ export function panes(mock: boolean) {
       title,
       id: new Date().toISOString(),
       lines: [
-        "time,T1,T2,T3,T4,T5,T6,T7,T8,coreSensor,bath,sent,readback,state,alerts,suggested,probeEstimate,center,tauSeconds,fitRMSE,uncertainty,quarterInch,probeSeconds,cut,diffusivityMM2s,requestedBoostF,controlMode,reportedCoreSensor,meatCount,probeMode,predictionState,probeStatus,fitSource,fitGood",
+        "time,T1,T2,T3,T4,T5,T6,T7,T8,coreSensor,bath,sent,readback,state,alerts,suggested,probeEstimate,center,tauSeconds,fitRMSE,uncertainty,quarterInch,probeSeconds,cut,diffusivityMM2s,requestedBoostF,controlMode,reportedCoreSensor,meatCount,probeMode,predictionState,probeStatus,fitSource,fitGood,lockedCoreSensor",
       ],
     };
     history.unshift(active);
