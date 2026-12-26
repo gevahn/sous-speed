@@ -1,6 +1,5 @@
 import { temperature } from "./temperature";
-const canvas = document.querySelector("canvas")!,
-  ctx = canvas.getContext("2d")!;
+const canvas = document.querySelector("canvas")!;
 const range = document.querySelector("select")!;
 type Point = [number, ...(number | undefined)[]];
 const points: Point[] = [];
@@ -23,6 +22,58 @@ export function plot(f: boolean, ...data: (number | undefined)[]) {
   while (points.length && points[0][0] < now - 3600000) points.shift();
   const rows = points.filter((p) => now - p[0] <= span).concat(forecast);
   const future = Math.max(0, (forecast.at(-1)?.[0] ?? now) - now);
+  draw(canvas, rows, f, now, span, future);
+}
+
+export function sessionPoints(lines: string[], includeCore: boolean): Point[] {
+  const header = lines[0]?.split(",") ?? [];
+  const [time, bath, core, readback] = [
+    "time",
+    "bath",
+    "coreSensor",
+    "readback",
+  ].map((k) => header.indexOf(k));
+  const rows: Point[] = [];
+  for (const line of lines.slice(1)) {
+    const fields = line.split(",");
+    const at = Date.parse(fields[time]);
+    if (!Number.isFinite(at)) continue;
+    const number = (i: number) =>
+      fields[i]?.trim() && Number.isFinite(+fields[i]) ? +fields[i] : undefined;
+    const sensor = includeCore ? number(core) : undefined;
+    rows.push([
+      at,
+      number(bath),
+      sensor && sensor >= 1 && sensor <= 8
+        ? number(header.indexOf("T" + sensor))
+        : undefined,
+      number(readback),
+    ]);
+  }
+  return rows;
+}
+
+export function plotSession(
+  target: HTMLCanvasElement,
+  rows: Point[],
+  f: boolean,
+) {
+  const start = rows[0][0],
+    span = Math.max(1000, rows[rows.length - 1][0] - start);
+  draw(target, rows, f, start + span, span, 0, true);
+}
+
+function draw(
+  canvas: HTMLCanvasElement,
+  rows: Point[],
+  f: boolean,
+  now: number,
+  span: number,
+  future: number,
+  history = false,
+) {
+  const ctx = canvas.getContext("2d")!;
+  const minutes = span / 60000;
   const unit = temperature(f ? "F" : "C").fromC;
   const values = rows.flatMap((p) =>
     p
@@ -30,7 +81,7 @@ export function plot(f: boolean, ...data: (number | undefined)[]) {
       .filter((n): n is number => n !== undefined)
       .map(unit),
   );
-  document.getElementById("empty")!.hidden = !!values.length;
+  if (!history) document.getElementById("empty")!.hidden = !!values.length;
   const min = values.length
     ? Math.floor((Math.min(...values) - 3) / 5) * 5
     : f
@@ -57,12 +108,16 @@ export function plot(f: boolean, ...data: (number | undefined)[]) {
     ctx.lineTo(w, y);
     ctx.stroke();
     ctx.fillText(
-      future
-        ? Math.round((((span + future) * i) / 4 - span) / 60000) + "m"
-        : i === 4
-          ? "Now"
-          : "−" + (minutes * (4 - i)) / 4 + "m",
-      24 + (i * (w - 50)) / 4,
+      history
+        ? span < 240000
+          ? Math.round((span * i) / 4000) + "s"
+          : Math.round((minutes * i) / 4) + "m"
+        : future
+          ? Math.round((((span + future) * i) / 4 - span) / 60000) + "m"
+          : i === 4
+            ? "Now"
+            : "−" + (minutes * (4 - i)) / 4 + "m",
+      24 + (i * (w - (history ? 57 : 50))) / 4,
       h - 2,
     );
   }

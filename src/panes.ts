@@ -1,3 +1,4 @@
+import { plotSession, sessionPoints } from "./chart";
 import { temperature, celsius, type Temperature } from "./temperature";
 import { coolingAt, type Bath } from "./control/cooling";
 export function panes(mock: boolean) {
@@ -118,6 +119,7 @@ export function panes(mock: boolean) {
   let scale = temperature("F");
   function setScale(d: Temperature) {
     scale = d;
+    redraw();
     const heat = d.format(celsius(145)),
       low = d.format(celsius(120));
 
@@ -181,7 +183,40 @@ export function panes(mock: boolean) {
   type Log = { id: string; title: string; lines: string[] };
   const history = get<Log[]>("history", []);
   let active: Log | undefined;
+  const panel = document.createElement("div");
+  const chart = document.createElement("canvas");
+  chart.setAttribute("aria-label", "Session temperatures over elapsed time");
+  const legend = document.createElement("div");
+  legend.className = "legend";
+  const summary = document.createElement("p");
+  panel.append(legend, chart, summary);
+  let selected: HTMLButtonElement | undefined;
+  let rows: ReturnType<typeof sessionPoints> = [];
+  function redraw() {
+    if (!rows.length || !chart.clientWidth) return;
+    plotSession(chart, rows, scale.unit === "F");
+    const bath = rows.flatMap((r) => (r[1] === undefined ? [] : [r[1]]));
+    summary.textContent =
+      scale.symbol +
+      " · " +
+      rows.length +
+      " samples" +
+      (bath.length
+        ? " · Peak bath " +
+          scale.format(Math.max(...bath)) +
+          " · Final " +
+          scale.format(bath[bath.length - 1])
+        : "");
+  }
+  new ResizeObserver(redraw).observe(chart);
+  function closeGraph() {
+    panel.remove();
+    rows = [];
+    if (selected) selected.setAttribute("aria-expanded", "false");
+    selected = undefined;
+  }
   function list() {
+    closeGraph();
     field("history").replaceChildren();
     if (!history.length) field("history").textContent = "No sessions yet.";
     for (const h of history) {
@@ -203,7 +238,28 @@ export function panes(mock: boolean) {
           list();
         }
       };
-      row.append(label, csv, del);
+      const graph = document.createElement("button");
+      graph.textContent = "Graph";
+      graph.disabled = h === active || h.lines.length < 2;
+      graph.setAttribute("aria-expanded", "false");
+      graph.onclick = () => {
+        const closing = selected === graph;
+        closeGraph();
+        if (closing) return;
+        selected = graph;
+        graph.setAttribute("aria-expanded", "true");
+        rows = sessionPoints(h.lines, !h.title.startsWith("Calibration · "));
+        const has = (i: number) => rows.some((r) => r[i] !== undefined);
+        legend.innerHTML =
+          (has(1) ? "<i></i>Bath" : "") +
+          (has(2) ? '<i class="blue"></i>Core' : "") +
+          (has(3) ? "<span></span>Setpoint" : "");
+        chart.hidden = !legend.innerHTML;
+        summary.textContent = "No temperature readings in this log.";
+        row.after(panel);
+        redraw();
+      };
+      row.append(label, graph, csv, del);
       field("history").append(row);
     }
   }

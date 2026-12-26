@@ -35,6 +35,18 @@ test("calibration and local history", async ({ page }) => {
   await expect(page.locator("#fit")).toContainText("Stop acknowledged");
   await page.click("[data-page=logs]");
   await expect(page.locator("#history")).toContainText("Pot A");
+  await page.reload();
+  await page.click("[data-page=logs]");
+  const graph = page.getByRole("button", { name: "Graph", exact: true });
+  await graph.click();
+  await expect(page.locator("#history canvas")).toBeVisible();
+  await expect(page.locator("#history")).toContainText("Peak bath");
+  await expect(page.locator("#history .legend")).toHaveText("BathSetpoint");
+  await page
+    .locator("#history")
+    .screenshot({ path: "test-results/session.png" });
+  await graph.click();
+  await expect(page.locator("#history canvas")).toHaveCount(0);
 });
 test("feedback reaches Hold and never reboosts", async ({ page }) => {
   await open(page);
