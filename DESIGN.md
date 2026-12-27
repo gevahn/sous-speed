@@ -202,6 +202,61 @@ Bit 0 is the least significant bit.
 
 Use only readings in **normal** mode. In instant-read mode, only the first sensor is valid. The probe's ambient sensor is inside the bag, so it is not the water temperature. Use the Nano for that.
 
+### 5.1 Probe reliability experiments
+
+**Prioritize connection establishment.** Setting a prediction target gave us eight sensor values on every successful read in one experiment. The command itself requires a working connection. It cannot rescue a failed first read.
+
+These tests used one Combustion thermometer on firmware v2.4.1, an Intel Bluetooth adapter on Windows and Bleak. The metal shaft sat in tap water at roughly 20–21°C with the handle exposed. The test did not connect to the Nano. These are repeated attempts on one device. They do not estimate the success rate on Android or in a hot bath.
+
+#### Where setup failed
+
+Each run used the same 30 quick connection attempts followed by 10 attempts with a second uncached status read 5.5 seconds after a successful first read. The schedule varied Windows service discovery (default or fresh), the pause between attempts (0.75 or 3 seconds) and the delay before reading (0 or 0.8 seconds). Attempts included deliberate disconnects. A quick reconnect may reuse a link that Windows still holds open.
+
+| Outcome | No prediction | 54.4°C prediction |
+| --- | ---: | ---: |
+| Setup failed before first read | 5 | 5 |
+| Setup completed but first read failed | 6 | 9 |
+| First read succeeded in either mode | 29/40 | 26/40 |
+| First read included all eight sensors | 3/40 | 26/40 |
+| Follow-up sequence advanced after successful first read | 7/7 | 6/6 |
+
+The strongest clue came from pooling the 80 attempts by elapsed time until Bleak returned from connection and service discovery.
+
+| Observed setup time | Attempts | First status received | First read failed |
+| --- | ---: | ---: | ---: |
+| 93–141 ms | 36 | 21 | 15 |
+| 578–6406 ms | 34 | 34 | 0 |
+| Setup never completed | 10 | — | — |
+
+All 15 first-read failures reported a disconnect or a missing connection. All 36 fast returns used default Windows discovery. Waiting 0.8 seconds after a fast return still yielded six failures in 15 attempts. Session reuse or a disconnect still in progress could explain the pattern. The timing ranges are observations from this dataset. Do not reject a fast connection or hard-code a Windows threshold into the browser.
+
+#### Next experiment on Android
+
+1. Measure from device selection through connection, service lookup, status lookup, first valid packet and first new eight-sensor measurement. Record disconnect events, repeated sequences and mode separately. Exclude time spent in the picker.
+2. Separate initial connections from recovery after a dropped link. Compare the current retry with a retry that waits for the prior operation to finish and the old session to close. Reuse the selected device. Keep a healthy link open and avoid overlapping GATT operations.
+3. Count success within 10 and 30 seconds without another tap, median and 95th percentile time to first valid status, and how often the user must intervene. Track time to a fresh Normal sample separately. Run with the Nano connected as well as with the probe alone.
+4. Keep existing control deadlines and pause behavior. A connected badge, a repeated sequence or a broadcast alone cannot establish that the controller has fresh core data.
+
+#### Prediction target and sensor availability
+
+In separate one-minute runs we polled status about every two seconds while listening for advertisements. A fresh full reading requires Normal mode and a new measurement sequence. Repeated reads of one sequence count once.
+
+| Measurement | Before target | Target active | After clearing |
+| --- | ---: | ---: | ---: |
+| Full direct reads | 3/27 | 28/28 | 28/28 |
+| Distinct full measurements | 3 | 12 | 12 |
+| Longest gap between fresh full readings | 35.5 s | 7.8 s | 6.5 s |
+| Advertisements received in 60 s | 38 | 9 | 3 |
+
+The probe stayed in Normal mode for the minute after clearing. We cannot tell whether the target caused a persistent change or the probe independently detected insertion. Repeat from a confirmed Instant Read baseline before relying on this behavior. The 35.5-second gap shows how a healthy connection could cross a 30-second freshness limit. It does not establish the cause of any previous cook pause.
+
+**Tested procedure, proposed app integration.** The desktop test used [Combustion's Set Prediction command](https://github.com/combustion-inc/combustion-documentation/blob/main/probe_ble_specification.rst) over Nordic UART. The web app does not yet write prediction settings.
+
+- After establishing a usable link, read and preserve the original prediction mode and target. Leave a pre-existing user prediction alone. Only configure prediction for a cook, never as part of pairing.
+- Subscribe to UART TX before writing command `0x05` to RX. Pack the target in tenths of °C in bits 0–9 and Time to Removal mode (`1`) in bits 10–11 of a little-endian word. The 130°F test used 544, giving payload `20 06` in hex.
+- Check the success response and independently verify prediction mode and target in status bytes 23–29. Verify sensor mode separately in byte 21. The target persisted across reconnects. Read it back before considering another write.
+- Continue using Sous Speed's locked core, freshness checks and estimator. The probe prediction does not control the Nano. Restore a setting only if the app changed it and it still matches the app's value. Verify restoration and surface any failure. In this test the initial and restored mode and target were both zero.
+
 ## 6. Control
 
 ### The physical setup
