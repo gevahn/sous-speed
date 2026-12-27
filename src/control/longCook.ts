@@ -2,17 +2,9 @@ import { HoldProjection } from "./holdProjection";
 import type { ProbeHistory } from "./probeHistory";
 import { celsius } from "../temperature";
 
-export const tolerance = 1 / 1.8;
-// A dial adjustment changes the heater only. Compare each new setting
-// with the original cook goal so successive nudges cannot move the band.
-export function holdSetpointOK(target: number, setting: number | undefined) {
-  return (
-    setting !== undefined &&
-    Number.isFinite(setting) &&
-    setting <= celsius(180) + 1e-9 &&
-    Math.abs(setting - target) <= tolerance + 1e-9
-  );
-}
+export const tolerance = 5 / 1.8;
+export const criticalLow = celsius(140);
+const modelTolerance = 1 / 1.8;
 export function validHold(target: number, hours: number) {
   return (
     Number.isFinite(target) &&
@@ -39,6 +31,7 @@ export type Checkpoint = {
   started: number;
   verified: number;
   estimated?: number;
+  coreReady?: boolean;
   bathReady: boolean;
   reached: boolean;
   completed: boolean;
@@ -51,6 +44,7 @@ export function validCheckpoint(c: Checkpoint) {
   return (
     c &&
     validHold(c.target, c.hours) &&
+    (c.coreReady === undefined || typeof c.coreReady === "boolean") &&
     typeof c.nano === "string" &&
     typeof c.probe === "string" &&
     Number.isInteger(c.sensor) &&
@@ -91,6 +85,7 @@ export class HoldClock {
   private gapAlerted = false;
   private previous?: number;
   private outsideSince?: number;
+  private incident = "";
   private warned = false;
   private after: number;
   private warmWarning = false;
@@ -136,7 +131,7 @@ export class HoldClock {
           events.push({
             alarm: true,
             message:
-              "Probe offline for one minute. Core is estimated. Check the bag and probe. Bath monitoring continues.",
+              "Probe offline for one minute. The estimate assumes the bag stays submerged. Check the bag and probe. Bath monitoring continues.",
           });
         }
         const before = this.data.estimated ?? 0;
@@ -172,12 +167,12 @@ export class HoldClock {
       if (input.core !== undefined && now - input.coreAt < 10000) {
         const error = Math.abs(input.core - this.estimate);
         events.push({
-          alarm: error > tolerance,
+          alarm: error > modelTolerance,
           message:
             "Live T" +
             (this.data.sensor + 1) +
             " restored. " +
-            (error > tolerance
+            (error > modelTolerance
               ? "Reading differs from the model by more than 1°F. Check placement."
               : "Using live probe readings."),
         });
@@ -208,45 +203,81 @@ export class HoldClock {
     }
     const waterOK = Math.abs(bath - c.target) <= tolerance + 1e-9;
     const coreOK = Math.abs(core - c.target) <= tolerance + 1e-9;
-    if (waterOK) c.bathReady = true;
+    if (bath >= c.target - tolerance - 1e-9) c.bathReady = true;
+    if (core >= c.target - tolerance - 1e-9) c.coreReady = true;
     if (!waterOK || !coreOK) {
       this.previous = undefined;
-      const issue =
-        !waterOK && (c.bathReady || bath > c.target)
-          ? "Bath outside target band"
-          : !coreOK && (c.reached || core > c.target)
-            ? "Core outside target band"
+      const coreName = modeled ? "Estimated core" : "Core";
+      const low =
+        (c.bathReady || c.reached) && bath < criticalLow
+          ? "Bath"
+          : (c.coreReady || c.reached) && core < criticalLow
+            ? coreName
             : "";
-      this.status = issue || (!waterOK ? "Heating bath" : "Warming core");
-      if (issue) {
-        if (this.outsideSince === undefined) {
-          this.outsideSince = now;
-          return { alarm: false, message: issue + ". Timer suspended." };
-        }
-        if (!this.warned && now - this.outsideSince >= 30000) {
-          this.warned = true;
-          return {
-            alarm: true,
-            message: issue + " for 30 seconds. Check the Nano and probe.",
-          };
-        }
-      } else {
-        this.outsideSince = undefined;
-        if (
-          !this.warmWarning &&
-          ((!c.bathReady && now - c.started >= 3600000) ||
-            (!c.reached && now - c.started >= 21600000))
-        ) {
-          this.warmWarning = true;
-          return {
-            alarm: true,
-            message:
-              "Still warming. Check water level, heater and probe placement.",
-          };
-        }
+      const hot =
+        !waterOK && bath > c.target
+          ? "Bath"
+          : !coreOK && core > c.target
+            ? coreName
+            : "";
+      const cool =
+        !waterOK && (c.bathReady || c.reached)
+          ? "Bath"
+          : !coreOK && (c.coreReady || c.reached)
+            ? coreName
+            : "";
+      const issue = low
+        ? low + " critically low"
+        : hot
+          ? hot + " above cooking range"
+          : cool
+            ? cool + " below cooking range"
+            : "";
+      this.status = issue
+        ? issue + " · Time excluded"
+        : !waterOK
+          ? "Heating bath"
+          : "Warming core";
+      if (issue !== this.incident) {
+        this.incident = issue;
+        this.warned = false;
+        this.outsideSince = issue ? now : undefined;
+        if (issue && !low && !hot)
+          return { alarm: false, message: issue + ". Time excluded." };
+      }
+      if (
+        issue &&
+        !this.warned &&
+        (low || hot || now - this.outsideSince! >= 30000)
+      ) {
+        this.warned = true;
+        return {
+          alarm: true,
+          message:
+            issue +
+            (low || hot ? "." : " for 30 seconds.") +
+            (waterOK
+              ? " Bath in range. Check for a floating bag or shifted probe."
+              : " Check water level and Nano.") +
+            " Monitoring continues.",
+        };
+      }
+      if (
+        !issue &&
+        !this.warmWarning &&
+        ((!c.bathReady && now - c.started >= 3600000) ||
+          (!c.reached && now - c.started >= 21600000))
+      ) {
+        this.warmWarning = true;
+        return {
+          alarm: true,
+          message:
+            "Still warming. Check water level, heater and probe placement.",
+        };
       }
       return;
     }
+    this.incident = "";
     this.status = c.completed
       ? "Complete · Holding"
       : modeled

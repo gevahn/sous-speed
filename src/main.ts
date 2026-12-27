@@ -26,7 +26,6 @@ import { Cmd, nanoFaults, value } from "./protocol/nano";
 import { celsius, fahrenheit, temperature } from "./temperature";
 import {
   HoldClock,
-  holdSetpointOK,
   totalTime,
   validCheckpoint,
   type Checkpoint,
@@ -372,7 +371,7 @@ async function poll() {
     actual = t;
     if (previous !== undefined && Math.abs(t - previous) > 0.04) {
       const hold = job?.hold?.data;
-      if (hold && holdSetpointOK(hold.target, t)) {
+      if (hold) {
         holdEvent(
           hold,
           "Nano adjusted to " +
@@ -382,18 +381,10 @@ async function poll() {
             ".",
         );
       } else {
-        const note = hold
-          ? "Nano setpoint " +
-            scale.format(t) +
-            " is outside the allowed range for " +
-            scale.format(hold.target) +
-            "."
-          : undefined;
-        override(note);
+        override();
         show(
           "info",
-          note ??
-            "Setpoint changed on the Nano. Review before applying a new target.",
+          "Setpoint changed on the Nano. Review before applying a new target.",
         );
       }
     }
@@ -2747,7 +2738,7 @@ function tickHold(clock: HoldClock, now: number) {
   }
   // Wait for the first post-start poll before crediting time.
   if (bathAt <= job!.lastWrite) return;
-  if (!motor || motor < 0 || !holdSetpointOK(c.target, actual)) {
+  if (!motor || motor < 0 || !Number.isFinite(actual)) {
     pauseFlow("Check motor and bath setpoint", false);
     return;
   }

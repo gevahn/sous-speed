@@ -37,13 +37,14 @@ With the Nano idle, tap **Start automatic**. Check the suggested sensor during p
 
 [Try the shank demo](https://darkcorners.dev/sous-speed/?mock=1&long=1). The default is cross-cut beef shank at 155°F for 24 hours. You can change both settings. No pot calibration is needed.
 
-Charge the probe, clear the Nano timer and tap **Test alarm**. Check the sensor, then start a constant bath or monitor a Nano already running at the target.
+Charge the probe, clear the Nano timer and tap **Test alarm**. Check the sensor, then start a constant bath or monitor a Nano already running.
 
-- The clock counts when the bath and core are both within 1°F of the target. It shows **measured and estimated time separately** and alerts when their sum reaches your goal. The Nano keeps holding until you stop it.
+- The clock counts when the bath and core are both within 5°F of the original target (150–160°F for this shank). It shows **measured and estimated time separately** and alerts when their sum reaches your goal. The Nano keeps holding until you stop it.
 - If the probe drops, the app estimates the core from the last locked reading and the live bath. It uses a 2-inch slab until it can fit a heating rate from your cook. This approximation can be inaccurate for bone-in cuts and long gaps. Check the bag if the probe stays offline. Fresh readings from the locked sensor take over automatically.
-- You can trim the Nano setpoint by up to 1°F from the original goal without pausing. For example, setting the Nano to 155.5°F leaves a 155°F cook counting between 154°F and 156°F. Larger adjustments pause monitoring for review.
-- Check the water level throughout. The app alerts after a minute without the probe or 30 seconds outside the target band after warmup. Loss of the Nano still pauses monitoring.
-- Progress saves locally every 10 seconds. After a pause or reload, check the cooker and food, reconnect the same devices and choose **Resume monitoring**. The Nano must still be running within 1°F of the original target (up to 180°F).
+- Adjust the Nano dial freely. The app logs the setting and keeps monitoring. Only the temperatures determine which intervals count.
+- After warmup, a drop below 150°F for 30 seconds triggers a warning. Below 140°F or above 160°F, the app alerts immediately. Out-of-range time is excluded from the first reading. If the bath stays steady but the core cools, check for a floating bag or shifted probe. During a dropout, the model assumes the meat stays submerged and can miss this.
+- Check the water level throughout. The app alerts after a minute without the probe. Loss of the Nano pauses monitoring. A reported low-water or leak fault triggers an alarm and a stop request.
+- Progress saves locally every 10 seconds. After a pause or reload, check the cooker and food, reconnect the same devices and choose **Resume monitoring**. The Nano must still be running.
 - After a gap, the app looks for missing readings in the same probe session and shows the locked sensor’s temperature range. When the log and saved bath readings overlap, measured time replaces the estimate. The timer can go up or down. Unmatched time stays estimated. Open **Backfill** to compare the original model against the locked sensor and see the average and worst errors. Tap **Recovered readings CSV** during the cook or **Logs → Latest recovered probe readings · CSV** after stopping or archiving.
 
 Presets are cooking preferences. The app can’t verify pasteurization. [FoodSafety.gov](https://www.foodsafety.gov/food-safety-charts/safe-minimum-internal-temperatures) recommends 145°F plus three minutes of rest for whole beef steaks and 165°F for poultry.

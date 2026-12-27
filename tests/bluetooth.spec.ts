@@ -565,7 +565,7 @@ test("a physical Nano trim keeps T3 timing at the original goal without a heater
           ]),
         ],
       ],
-      ...[1550, 1555, 1560, 1565].map((t) => [
+      ...[1550, 1555, 1560, 1650].map((t) => [
         t,
         [...frame(Cmd.Target, integer(t))],
       ]),
@@ -598,14 +598,10 @@ test("a physical Nano trim keeps T3 timing at the original goal without a heater
   await dial(1560);
   await expect(page.locator("#holdPhase")).toHaveText("Monitoring");
   await expect(page.locator("dialog")).not.toBeVisible();
-  await dial(1565);
-  await expect(page.locator("#holdPhase")).toHaveText("Paused");
-  await page.click("#dismiss");
-  await expect(page.locator("#holdStart")).toBeDisabled();
-  await dial(1555);
-  await expect(page.locator("#holdStart")).toBeEnabled();
-  await page.click("#holdStart");
-  await page.clock.runFor(11000);
+  const elapsed = await page.innerText("#heldTime");
+  await dial(1650);
+  await expect(page.locator("#heldTime")).not.toHaveText(elapsed);
+  await expect(page.locator("#holdRules")).toContainText("150.0°F–160.0°F");
   await expect(page.locator("#holdPhase")).toHaveText("Monitoring");
   expect(await page.evaluate(() => sessionStorage.unexpected)).toBeUndefined();
 });

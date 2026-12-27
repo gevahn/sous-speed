@@ -1,6 +1,6 @@
 import {
   duration,
-  holdSetpointOK,
+  criticalLow,
   totalTime,
   tolerance,
   validHold,
@@ -187,11 +187,13 @@ export function longPanel() {
     text(
       "holdRules",
       valid
-        ? "Constant bath. Count only when both core and bath are within ±" +
-            d.difference(tolerance) +
-            " of " +
-            fmt(t) +
-            ". Probe gaps use estimated core with live bath readings. Alert at " +
+        ? "Count while bath and core are both " +
+            fmt(t - tolerance) +
+            "–" +
+            fmt(t + tolerance) +
+            ". After warmup, alert immediately below " +
+            fmt(criticalLow) +
+            " or above range, and after 30 seconds below range. Probe gaps use estimated core with live bath readings. Alert at " +
             hours +
             " h and keep holding."
         : "Choose " +
@@ -212,14 +214,8 @@ export function longPanel() {
               ? "Waiting for motor status."
               : paused && !i.running
                 ? "Nano is idle. Inspect the interruption before restarting at the cooker."
-                : i.running && !holdSetpointOK(t, i.actual)
-                  ? "Running at " +
-                    fmt(i.actual) +
-                    ". Set the Nano between " +
-                    fmt(t - tolerance) +
-                    " and " +
-                    fmt(Math.min(t + tolerance, celsius(180))) +
-                    " to monitor."
+                : i.running && !Number.isFinite(i.actual)
+                  ? "Waiting for Nano setpoint."
                   : "";
     field("holdStart").disabled = !!reason || i.busy;
     text(

@@ -1,7 +1,6 @@
 import { test, expect } from "vitest";
 import {
   HoldClock,
-  holdSetpointOK,
   validCheckpoint,
   duration,
   validHold,
@@ -10,14 +9,6 @@ import {
 } from "./longCook";
 import { celsius } from "../temperature";
 const target = celsius(155);
-test("long-cook trims use the original band in either unit and respect the heater cap", () => {
-  for (const f of [154, 154.5, 155, 155.5, 156])
-    expect(holdSetpointOK(target, celsius(f))).toBe(true);
-  for (const t of [undefined, NaN, Infinity, celsius(153.9), celsius(156.1)])
-    expect(holdSetpointOK(target, t)).toBe(false);
-  expect(holdSetpointOK(68, 68.5)).toBe(true);
-  expect(holdSetpointOK(celsius(180), celsius(180.5))).toBe(false);
-});
 function initial(): Checkpoint {
   return {
     target,
@@ -58,14 +49,13 @@ test("drift in either sensor suspends immediately and alerts once per incident",
   const h = new HoldClock(initial(), 0);
   sample(h, 0);
   sample(h, 5000);
-  expect(sample(h, 10000, target - 0.6)?.alarm).toBe(false);
-  expect(sample(h, 40000, target - 0.6)?.alarm).toBe(true);
-  expect(sample(h, 45000, target - 0.6)).toBeUndefined();
+  expect(sample(h, 10000, celsius(149))?.alarm).toBe(false);
+  expect(sample(h, 40000, celsius(149))?.alarm).toBe(true);
+  expect(sample(h, 45000, celsius(149))).toBeUndefined();
   sample(h, 50000);
   sample(h, 55000);
   expect(h.data.verified).toBe(10000);
-  sample(h, 60000, target, target + 1);
-  expect(sample(h, 90000, target, target + 1)?.message).toContain("Bath");
+  expect(sample(h, 60000, target, celsius(161))?.message).toContain("Bath");
   expect(h.data.verified).toBe(10000);
 });
 test("stale, duplicate, sleeping and interrupted samples cannot add unobserved time", () => {
@@ -147,9 +137,9 @@ test("a simulated warmup follows the last locked sensor and excludes out-of-band
   for (let now = 10000; now <= 14400000; now += 5000) gap(h, now);
   expect(h.data.estimated).toBeGreaterThan(0);
   const before = h.data.estimated;
-  gap(h, 14405000, target - 2);
+  gap(h, 14405000, celsius(149));
   expect(
-    gap(h, 14435000, target - 2).some(
+    gap(h, 14435000, celsius(149)).some(
       (e) => e.alarm && e.message.includes("Bath"),
     ),
   ).toBe(true);
@@ -178,4 +168,25 @@ test("model fits warming readings, flags a disagreement and never double counts 
   live(135000);
   expect(h.data.verified).toBe(5000);
   expect(h.data.estimated).toBeUndefined();
+});
+
+test("both range endpoints count, cooling escalates and recovery preserves time", () => {
+  const h = new HoldClock(initial(), 0);
+  expect(sample(h, 0, celsius(80), celsius(155))).toBeUndefined();
+  sample(h, 5000, celsius(150), celsius(160));
+  sample(h, 10000, celsius(160), celsius(150));
+  expect(h.data.verified).toBe(5000);
+  expect(sample(h, 15000, celsius(140))?.alarm).toBe(false);
+  expect(sample(h, 45000, celsius(140))?.message).toContain("floating bag");
+  expect(sample(h, 46000, celsius(139))?.alarm).toBe(true);
+  expect(sample(h, 47000, celsius(139))).toBeUndefined();
+  expect(sample(h, 48000, celsius(161))?.alarm).toBe(true);
+  sample(h, 49000);
+  sample(h, 54000);
+  expect(h.data.verified).toBe(10000);
+});
+test("a cold core during warmup doesn't mask a bath failure", () => {
+  const h = new HoldClock(initial(), 0);
+  sample(h, 0, 20);
+  expect(sample(h, 5000, 21, celsius(139))?.message).toContain("water level");
 });

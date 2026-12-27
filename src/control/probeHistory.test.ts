@@ -57,7 +57,7 @@ it("recovers only missed sequences across reload without crediting time", () => 
   const next = trackHistory(restored, status(14), 121000)!;
   appendHistory(next, [sample(12, 67), sample(13)], restored);
   expect(next.samples.map((x) => x.at)).toEqual([105000, 110000, 115000]);
-  expect(historyStats(restored)).toEqual({ min: 67, max: 68, outside: 1 });
+  expect(historyStats(restored)).toEqual({ min: 67, max: 68, outside: 0 });
   expect(pendingSamples(next)).toBe(0);
   expect(restored.verified).toBe(12000);
   expect(
@@ -134,7 +134,7 @@ it("removes false estimates around a measured excursion and reopens a completed 
   const h = trackHistory(c, status(16), 130000)!;
   appendHistory(
     h,
-    [sample(11), sample(12), sample(13, 66), sample(14), sample(15)],
+    [sample(11), sample(12), sample(13, 64), sample(14), sample(15)],
     c,
   );
   expect(c.completed).toBe(false);
@@ -142,9 +142,9 @@ it("removes false estimates around a measured excursion and reopens a completed 
   expect(c.estimated).toBe(0);
   expect(comparison(c)).toMatchObject({
     n: 5,
-    mean: 0.4,
-    worst: 2,
-    bias: 0.4,
+    mean: 0.8,
+    worst: 4,
+    bias: 0.8,
     credited: 10000,
     replaced: 20000,
   });
