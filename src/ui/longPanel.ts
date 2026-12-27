@@ -235,6 +235,7 @@ export function longPanel() {
               " · "
             : "") +
             clock.status +
+            (clock.immersion.alerted ? " · Check bag immersion" : "") +
             (i.low ? " · Probe battery low" : "") +
             (i.awake ? "" : " · Keep screen awake manually")
         : (paused ? i.reason + " · Gap excluded. " : "") +

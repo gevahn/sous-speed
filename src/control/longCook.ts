@@ -1,3 +1,4 @@
+import { ImmersionWatch } from "./immersion";
 import { HoldProjection } from "./holdProjection";
 import type { ProbeHistory } from "./probeHistory";
 import { celsius } from "../temperature";
@@ -70,8 +71,10 @@ type Sample = {
   coreAt: number;
   bath?: number;
   core?: number;
+  sensors?: readonly number[];
 };
 export class HoldClock {
+  readonly immersion = new ImmersionWatch();
   readonly model = new HoldProjection();
   estimate?: number;
   private modeledPoint?: [number, number, number];
@@ -84,6 +87,7 @@ export class HoldClock {
   }
   private gapAlerted = false;
   private previous?: number;
+  private liveInRange = false;
   private outsideSince?: number;
   private incident = "";
   private warned = false;
@@ -97,6 +101,7 @@ export class HoldClock {
     this.after = now;
   }
   breakInterval(now: number) {
+    this.immersion.interrupt();
     this.previous = undefined;
     this.modeledPoint = undefined;
     this.after = now;
@@ -182,10 +187,25 @@ export class HoldClock {
     }
     const event = this.sample(missing ? { ...input, core: undefined } : input);
     if (event) events.push(event);
+    if (
+      this.liveInRange &&
+      input.sensors &&
+      bath !== undefined &&
+      input.core !== undefined
+    ) {
+      const warning = this.immersion.observe(
+        input.coreAt,
+        bath,
+        input.core,
+        input.sensors,
+      );
+      if (warning) events.push(warning);
+    } else this.immersion.interrupt();
     return events;
   }
   sample({ now, bathAt, coreAt, bath, core }: Sample, modeled = false) {
     const c = this.data;
+    this.liveInRange = false;
     const at = Math.min(coreAt, bathAt);
     if (
       at < this.after ||
@@ -291,6 +311,7 @@ export class HoldClock {
         message: "Clock moved backwards. Check the phone time.",
       };
     }
+    this.liveInRange = !modeled;
     this.previous = at;
     const recovered = this.outsideSince !== undefined;
     this.outsideSince = undefined;

@@ -513,7 +513,10 @@ test("a physical Nano trim keeps T3 timing at the original goal without a heater
           b.setUint32(4, ++seq, true);
           b.setUint8(23, 2);
           let packed = 0n;
-          for (let i = 0; i < 8; i++) packed |= 1766n << BigInt(i * 13);
+          for (let i = 0; i < 8; i++)
+            packed |=
+              (sessionStorage.floatBag && i >= 6 ? 1710n : 1766n) <<
+              BigInt(i * 13);
           for (let i = 8; i < 21; i++) {
             b.setUint8(i, Number(packed & 255n));
             packed >>= 8n;
@@ -602,6 +605,14 @@ test("a physical Nano trim keeps T3 timing at the original goal without a heater
   await dial(1650);
   await expect(page.locator("#heldTime")).not.toHaveText(elapsed);
   await expect(page.locator("#holdRules")).toContainText("150.0°F–160.0°F");
+  await expect(page.locator("#holdPhase")).toHaveText("Monitoring");
+  await page.clock.runFor(130000);
+  await page.evaluate(() => (sessionStorage.floatBag = "1"));
+  await page.clock.runFor(42000);
+  await expect(page.locator("#alarm")).toContainText("Possible floating bag");
+  await expect(page.locator("#holdStatus")).toContainText(
+    "Check bag immersion",
+  );
   await expect(page.locator("#holdPhase")).toHaveText("Monitoring");
   expect(await page.evaluate(() => sessionStorage.unexpected)).toBeUndefined();
 });

@@ -2750,6 +2750,7 @@ function tickHold(clock: HoldClock, now: number) {
       bathAt,
       bath: water,
       core: usable ? tracker.value : undefined,
+      sensors: usable ? latest?.t : undefined,
     },
     missing,
   );

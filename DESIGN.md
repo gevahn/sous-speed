@@ -659,4 +659,6 @@ The clock keeps separate measured and estimated counters. Both require the core 
 
 Compare each aligned probe measurement to the original model interpolated at its reconstructed sample time. Display mean absolute error, maximum absolute error and signed bias with the number of comparisons. The comparison is diagnostic and never trains the estimator.
 
+Use live T7 and T8 as an advisory immersion check. After two minutes with the core within 2°F and both outer sensors within 3°F of the bath, record each sensor’s deficit relative to the bath. Compare subsequent readings to the cooler of core and bath, allowing for that deficit. Warn once after 30 continuous seconds of T8 at least 3°F cooler and T7 at least 2°F cooler, or either at least 6°F cooler. Rearm after a minute back near equilibrium. These provisional thresholds need physical validation. This check never controls the heater or changes time credit.
+
 A minute without the probe raises an alert. Fresh accepted readings on the locked channel automatically replace the estimate. A difference over 1°F prompts a placement check. Loss of the Nano, invalid motor or setpoint, prolonged invalid sensor reports, or hiding the page still interrupts monitoring. Reloading a saved timer requires review and fresh readings from both devices. Estimates never feed the speed controller or change the heater setting.
