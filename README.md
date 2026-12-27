@@ -34,6 +34,14 @@ Use Node 20.18 or 22 and Chrome. Run `npm ci`, then `npm run dev`. Open the loca
 
 Run `npm test`, `npm run build` and `npx playwright test`. The production build in dist includes an offline cache. Use HTTPS or GitHub Pages with GitHub Actions as its deployment source. The workflow publishes pushes to the default branch. For Android Chrome over USB, use Chrome DevTools port forwarding to forward port 5173 to localhost:5173 and open http://localhost:5173 on the phone.
 
+## Probe recovery and cooking mode
+
+Choose **Connect probe** once after upgrading if Chrome reports missing prediction access. An older saved device grant may only allow temperature reads. Connecting alone does not set a target. If the probe reports only its tip, tap **Prepare probe** to request the displayed prediction temperature without starting the Nano. Wait for a fresh full reading and check the proposed core.
+
+Automatic and long cooks request the final food temperature as the probe prediction target when unused. The app checks status after a write, keeps an existing external prediction, and continues to use its own locked core and controller. Keep the probe connected after Stop until restoration is confirmed. If the page closed or the probe disconnected, reconnect the original thermometer and use **Restore probe** if offered. Check the Combustion app if verification fails.
+
+An interrupted Bluetooth read gets one immediate retry on a connected link. After a disconnect, a countdown gives Bluetooth at least six seconds before reopening the selected probe. If automatic setup retries run out, tap **Retry this probe**. A fresh eight-sensor reading is required for control. Tip-only packets and repeated full sequences cannot extend the previous reading's lifetime. Inspect **distinct full samples** and **longest gap** in Calibration to evaluate the connection.
+
 ## Compare probe broadcasts and direct reads
 
 [Open Bluetooth diagnostics](https://darkcorners.dev/sous-speed/?diagnostics=1) in Calibration. On Android Chrome the experimental Web Platform features flag may be needed for `watchAdvertisements()`. Close other probe apps, keep this page visible, tap **Compare for 60 seconds** and choose the thermometer itself. Test beside the phone in air first. Repeat in the intended position. The Nano can stay disconnected. [Try a simulated report](https://darkcorners.dev/sous-speed/?mock=1&diagnostics=1) to see the controls.

@@ -1,5 +1,8 @@
+import { BluetoothTimeout, timed } from "./timed";
+export { BluetoothTimeout, timed };
 import { Frames } from "../protocol/cobs";
 import { Cmd, frame, integer, status } from "../protocol/nano";
+import { predictionService } from "./prediction";
 import { sameProbeSample } from "../protocol/probe";
 export class SensorReadCancelled extends Error {}
 export type Log = (channel: string, b: Uint8Array) => void;
@@ -22,40 +25,20 @@ export function choose(isProbe: boolean, all: boolean) {
               : { services: [service] },
           ],
         }),
-    optionalServices: [service],
+    optionalServices: isProbe ? [service, predictionService] : [service],
     ...(isProbe ? { optionalManufacturerData: [0x09c7] } : {}),
   });
 }
 type Progress = (stage: string) => void;
-export class BluetoothTimeout extends Error {
-  constructor(readonly stage: string) {
-    super(stage + " timed out");
-  }
-}
-export async function timed<T>(
-  name: string,
-  operation: Promise<T>,
-  ms = 12000,
-): Promise<T> {
-  let timer: number | undefined;
-  try {
-    return await Promise.race([
-      operation,
-      new Promise<never>((_, reject) => {
-        timer = window.setTimeout(() => reject(new BluetoothTimeout(name)), ms);
-      }),
-    ]);
-  } finally {
-    clearTimeout(timer);
-  }
-}
 async function service(
   device: BluetoothDevice,
   id: string,
   progress: Progress,
+  signal?: AbortSignal,
 ) {
   progress("Connecting");
   const server = await timed("Bluetooth connection", device.gatt!.connect());
+  signal?.throwIfAborted();
   progress("Finding service");
   return timed("Service discovery", server.getPrimaryService(id));
 }
@@ -89,17 +72,30 @@ export async function connectProbe(
     started: number,
     result: Uint8Array | "timeout" | "failed" | "interrupted",
   ) => void,
+  prepare?: (signal: AbortSignal) => (frame: Uint8Array) => Promise<void>,
 ) {
-  const s = await service(device, probe(0), progress).catch((e) => {
-    if (e.name === "NotFoundError")
-      throw Error("Choose the thermometer itself, not the Booster or Display.");
-    throw e;
-  });
-  progress("Finding status");
-  const c = await timed(
-    "Probe status discovery",
-    s.getCharacteristic(probe(1)),
-  );
+  const session = new AbortController();
+  const sync = prepare?.(session.signal);
+  const abortOpening = () => session.abort();
+  device.addEventListener("gattserverdisconnected", abortOpening);
+  let c: BluetoothRemoteGATTCharacteristic;
+  try {
+    const s = await service(device, probe(0), progress, session.signal).catch(
+      (e) => {
+        if (e.name === "NotFoundError")
+          throw Error(
+            "Choose the thermometer itself, not the Booster or Display.",
+          );
+        throw e;
+      },
+    );
+    session.signal.throwIfAborted();
+    progress("Finding status");
+    c = await timed("Probe status discovery", s.getCharacteristic(probe(1)));
+    session.signal.throwIfAborted();
+  } finally {
+    device.removeEventListener("gattserverdisconnected", abortOpening);
+  }
   progress(
     `Status flags · read ${!!c.properties.read}, notify ${!!c.properties.notify}, indicate ${!!c.properties.indicate}`,
   );
@@ -129,8 +125,21 @@ export async function connectProbe(
     receive(b);
     if (b.length < 30) progress("Short probe status (" + b.length + " bytes)");
   };
+  let notifyReady = false,
+    syncing = false;
+  const update = async (view: DataView) => {
+    if (closed || !sync || syncing) return;
+    syncing = true;
+    try {
+      await sync(bytes(view).slice());
+    } finally {
+      syncing = false;
+    }
+  };
   const changed = () => {
-    if (c.value) deliver(c.value);
+    if (!c.value || closed) return;
+    deliver(c.value);
+    if (notifyReady) void update(c.value).catch(restart);
   };
   let pending: number | undefined;
   const record = (
@@ -157,6 +166,7 @@ export async function connectProbe(
   const stop = () => {
     record("interrupted");
     closed = true;
+    session.abort();
     clearTimeout(timer);
     clearTimeout(staleTimer);
     c.removeEventListener("characteristicvaluechanged", changed);
@@ -172,10 +182,28 @@ export async function connectProbe(
     device.gatt?.disconnect();
     reconnect();
   };
+  // A rejected request is finished. A timeout may still have a live
+  // operation, so never start an overlapping retry on that connection.
+  async function readOnce() {
+    try {
+      return await readStatus();
+    } catch (e) {
+      if (
+        closed ||
+        device.gatt?.connected !== true ||
+        !(e instanceof DOMException && e.name === "NetworkError")
+      )
+        throw e;
+      progress("Read interrupted · retrying on this link");
+      return readStatus();
+    }
+  }
   const poll = async () => {
     if (closed) return;
     try {
-      deliver(await timed("Probe status read", readStatus(), 8000));
+      const value = await timed("Probe status read", readOnce(), 8000);
+      deliver(value);
+      await update(value);
       if (!closed) timer = window.setTimeout(poll, 2000);
     } catch (e) {
       restart(e);
@@ -190,33 +218,48 @@ export async function connectProbe(
           ? "Retrying direct read · up to 15 s"
           : "Reading status",
       );
-      const read = readStatus().then(deliver, (e) => {
-        if (!closed) progress("Read failed (" + String(e) + ")");
-      });
+      const read = readOnce().then(
+        (view) => {
+          deliver(view);
+          return view;
+        },
+        (e) => {
+          if (e instanceof DOMException && e.name === "NetworkError") throw e;
+          if (!closed) progress("Read failed (" + String(e) + ")");
+        },
+      );
       await timed("Probe status read", Promise.race([read, first]), timeout);
       if (closed) return;
       if (previous) {
         progress("Reading status every 2 seconds");
         // An event can arrive while the GATT read remains pending. Keep
         // receiving fresh events, without queuing a second operation.
-        void read.then(() => {
-          if (!closed) timer = window.setTimeout(poll, 2000);
-        }, restart);
+        void read
+          .then(async (view) => {
+            if (view) await update(view);
+            if (!closed) timer = window.setTimeout(poll, 2000);
+          })
+          .catch(restart);
         return;
       }
     }
     if (!c.properties.notify && !c.properties.indicate)
       throw Error("No readable probe status or notifications");
     progress("Enabling probe notifications");
-    await timed(
-      "Enable notifications",
-      Promise.race([first, c.startNotifications()]),
-    );
+    const subscription = c.startNotifications();
+    await timed("Enable notifications", Promise.race([first, subscription]));
+    // If an event wins the race, wait for the subscription operation to
+    // finish before allowing the UART service to use GATT.
+    void subscription.then(() => {
+      if (!closed) notifyReady = true;
+    }, restart);
     if (!previous && !closed) {
       progress("Waiting for first probe notification");
       await timed("First probe status", first, 15000);
     }
-    if (!closed) progress("Receiving probe notifications");
+    if (!closed) {
+      progress("Receiving probe notifications");
+    }
   } catch (e) {
     if (e instanceof BluetoothTimeout) record("timeout");
     stop();

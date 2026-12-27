@@ -6,6 +6,7 @@ import {
   connectProbe,
   SensorReadCancelled,
 } from "./ble/link";
+import { Prediction } from "./ble/prediction";
 import { diagnostics } from "./ble/diagnostics";
 import { shareText } from "./share";
 import { probeAdvice, stageLabel } from "./ble/probeHelp";
@@ -155,6 +156,15 @@ function render() {
         control.fault
       ),
   );
+  const prep = field("prepProbe");
+  const canPrepare = connected && !mock && !job && !guide.inProgress();
+  prep.hidden =
+    !canPrepare ||
+    (!instant && !predictionBlocked) ||
+    !!ownedPrediction(probeId);
+  if (!prep.hidden)
+    show("prepProbe", "Prepare probe · " + scale.format(prepareTarget()));
+  field("clearProbe").hidden = !canPrepare || !ownedPrediction(probeId);
   renderFlow();
   const gap = last ? (Date.now() - last) / 1000 : 0;
   show(
@@ -416,6 +426,80 @@ field("reconnect").onclick = () => {
   void connect(true, p, 1000, undefined, "direct", true);
 };
 let lastProbeFrame: Uint8Array | undefined;
+let lastFull: number | undefined;
+let instant = false;
+let prepared: number | undefined;
+let predictionBlocked = false;
+const released = new Map<string, number>();
+function markReleased(d?: BluetoothDevice) {
+  if (d) released.set(d.id, performance.now() + 6000);
+}
+function waitForProbe(until: number, why: string, go: () => void) {
+  const tick = () => {
+    const left = until - performance.now();
+    if (left <= 0) {
+      go();
+      return;
+    }
+    badge(true, "Retrying");
+    progress(
+      true,
+      why + " · waiting for Bluetooth · " + Math.ceil(left / 1000) + " s",
+    );
+    window.setTimeout(tick, Math.min(1000, Math.ceil(left)));
+  };
+  tick();
+}
+function predictionNote(msg: string) {
+  if (field("predictionNote").textContent !== msg) {
+    show("predictionNote", msg);
+    if (msg) log("Probe · " + msg);
+  }
+}
+function ownedPrediction(id: string) {
+  const n = ui.get<number>("probePrediction:" + id, 0);
+  return Number.isInteger(n) && n > 0 && n <= 1023 ? n : 0;
+}
+function desiredPrediction() {
+  if (predictionBlocked) return undefined;
+  if (job) return job.cal ? undefined : Math.round(job.cfg.target * 10);
+  return prepared;
+}
+function managePrediction(d: BluetoothDevice, signal: AbortSignal) {
+  const manager = new Prediction(
+    d,
+    signal,
+    desiredPrediction,
+    () => ownedPrediction(d.id),
+    (raw) => ui.save("probePrediction:" + d.id, raw),
+    (msg, state) => {
+      if (signal.aborted || probeId !== d.id) return;
+      predictionNote(msg);
+      if (state === "blocked") predictionBlocked = true;
+      if (state === "done") prepared = undefined;
+    },
+  );
+  return (b: Uint8Array) => manager.status(b);
+}
+function prepareTarget() {
+  return interrupted?.target ?? (long.selected ? long.target : target);
+}
+field("prepProbe").onclick = () => {
+  const t = prepareTarget();
+  if (!connected || job || !Number.isFinite(t) || t <= 0 || t > 102.3) return;
+  predictionBlocked = false;
+  prepared = Math.round(t * 10);
+  predictionNote("Preparing probe at " + scale.format(t) + " · Nano unchanged");
+  render();
+};
+field("clearProbe").onclick = () => {
+  if (job) return;
+  predictionBlocked = false;
+  prepared = 0;
+  predictionNote("Checking probe before restoring prediction");
+  render();
+};
+
 async function connect(
   isProbe: boolean,
   known?: BluetoothDevice,
@@ -462,6 +546,9 @@ async function connect(
     }
     disconnected = true;
     if (isProbe) {
+      markReleased(d);
+      if (ownedPrediction(probeId))
+        predictionNote("Probe disconnected · target verification pending");
       if (!probeReady) bt.stage("Failed");
       bt.link(false);
       if (job?.hold) pauseFlow("Probe disconnected", false);
@@ -484,22 +571,26 @@ async function connect(
     }
     input(id).disabled = true;
     badge(isProbe, "Retrying");
-    progress(
-      isProbe,
-      isProbe
-        ? (probeReady
-            ? "Lost the status stream"
-            : "Disconnected during " + (stageLabel(probeStep) || "setup")) +
-            " · retrying in " +
-            delay / 1000 +
-            " s" +
-            (last
-              ? " · last sample " +
-                Math.floor((Date.now() - last) / 1000) +
-                " s before disconnect"
-              : "")
-        : "Disconnected · retrying",
-    );
+    if (isProbe) {
+      const next = probeReady ? 6000 : Math.max(6000, delay);
+      waitForProbe(
+        performance.now() + next,
+        probeReady
+          ? "Lost the status stream"
+          : "Disconnected during " + (stageLabel(probeStep) || "setup"),
+        () =>
+          void connect(
+            true,
+            d,
+            Math.min(30000, next * 2),
+            undefined,
+            attempt === "notify" ? "notify" : "direct",
+          ),
+      );
+      render();
+      return;
+    }
+    progress(false, "Disconnected · retrying");
     render();
     setTimeout(
       () =>
@@ -533,10 +624,21 @@ async function connect(
     )
       throw Error("Reconnect the original long cook devices.");
     if (isProbe && d) {
-      if (job?.locked !== undefined && probeId !== d.id)
+      if (job && !job.cal && probeId !== d.id)
         throw Error("Reconnect the original probe to keep the locked core.");
+      if (probeId === d.id && !job && predictionBlocked)
+        predictionBlocked = false;
       if (probeId !== d.id) {
         lastProbeFrame = undefined;
+        lastFull = undefined;
+        instant = false;
+        prepared = undefined;
+        predictionBlocked = false;
+        predictionNote(
+          ownedPrediction(d.id)
+            ? "Previous app prediction · restore when finished"
+            : "",
+        );
         tracker = new CoreTracker();
       }
       probeId = d.id;
@@ -550,6 +652,14 @@ async function connect(
       deviceId = d.id;
     }
     if (d) release = await claimDevice(d.id);
+    if (isProbe && d) {
+      const until = released.get(d.id) ?? 0;
+      if (until > performance.now())
+        await new Promise<void>((resolve) =>
+          waitForProbe(until, "Reconnecting", resolve),
+        );
+      released.delete(d.id);
+    }
     if (
       d &&
       !isProbe &&
@@ -573,8 +683,20 @@ async function connect(
           (b) => {
             if (disconnected) return;
             if (b.length >= 30) {
+              const status = probe(b);
+              instant = status.mode === 1;
+              // A tip-only packet contains placeholders for T2–T8. Never
+              // credit it or erase a recent, still-valid full reading.
+              if (instant && latest?.mode === 0) {
+                if (Date.now() - last >= 10000) badge(true, "Tip only");
+                render();
+                return;
+              }
+              const repeatedFull =
+                status.mode === 0 && lastFull === status.newest;
               // A new GATT connection can return the previous measurement.
-              if (sameProbeSample(lastProbeFrame, b)) {
+              if (repeatedFull || sameProbeSample(lastProbeFrame, b)) {
+                if (probeReady && !waitingForChange) return;
                 waitingForChange = true;
                 badge(true, "Stale");
                 log(
@@ -586,6 +708,7 @@ async function connect(
                 waitingForChange = false;
                 progress(true, "");
               }
+              if (!status.mode) lastFull = status.newest;
               lastProbeFrame = b.slice();
             }
             sample(b);
@@ -594,6 +717,7 @@ async function connect(
           lost,
           attempt,
           bt.read,
+          (signal) => managePrediction(d!, signal),
         );
       else sample(sim.sample());
       if (disconnected) return;
@@ -701,6 +825,11 @@ async function connect(
       }
       if (isProbe) {
         bt.link(false);
+        markReleased(d);
+        if (ownedPrediction(probeId))
+          predictionNote(
+            "Probe prediction may still be set. Reconnect to restore it.",
+          );
         bt.finish("Disconnected");
         if (job?.hold) pauseFlow("Probe disconnected", false);
         connected = false;
@@ -731,6 +860,7 @@ async function connect(
     }
     d?.removeEventListener("gattserverdisconnected", lost);
     if (opened) d?.gatt?.disconnect();
+    if (opened && isProbe) markReleased(d);
     release?.();
     const readTimeout =
       isProbe &&
@@ -741,16 +871,13 @@ async function connect(
       // fresh connection to the selected probe, without reopening the picker.
       disconnected = true;
       badge(true, "Retrying");
-      const next = known && !recalled ? "notify" : "retry";
-      progress(
-        true,
-        next === "notify"
-          ? "Direct reads timed out · trying notifications"
-          : "Status read timed out · reconnecting for a longer read",
-      );
-      setTimeout(
+      const next = attempt === "retry" ? "notify" : "retry";
+      waitForProbe(
+        performance.now() + 6000,
+        next === "retry"
+          ? "Status read timed out · retrying"
+          : "Direct reads timed out · trying notifications",
         () => void connect(true, d, 1000, undefined, next),
-        next === "retry" ? 2000 : 1000,
       );
       return;
     }
@@ -760,21 +887,23 @@ async function connect(
       isProbe &&
       opened &&
       d &&
-      !known &&
+      (!known || (recalled && delay === 1000)) &&
       attempt === "direct" &&
-      ["Connecting", "Finding service", "Finding status"].includes(probeStep) &&
+      [
+        "Connecting",
+        "Finding service",
+        "Finding status",
+        "Reading status",
+      ].includes(probeStep) &&
       (e instanceof BluetoothTimeout ||
         (e instanceof DOMException && e.name === "NetworkError"))
     ) {
       disconnected = true;
       badge(true, "Retrying");
-      progress(
-        true,
-        stageLabel(probeStep) + " failed · retrying the same probe in 2 s",
-      );
-      setTimeout(
-        () => void connect(true, d, 1000, undefined, "direct", true),
-        2000,
+      waitForProbe(
+        performance.now() + 6000,
+        stageLabel(probeStep) + " failed · retrying the same probe",
+        () => void connect(true, d, 6000, undefined, "direct", true),
       );
       return;
     }
@@ -1161,6 +1290,15 @@ function logRow(state: string) {
   alerts = "";
 }
 function endSession(reason: string) {
+  if (!mock && (ownedPrediction(probeId) || prepared)) {
+    prepared = 0;
+    predictionBlocked = false;
+    predictionNote(
+      connected
+        ? "Checking probe prediction"
+        : "Reconnect probe to verify prediction restoration",
+    );
+  }
   if (job?.hold || interrupted) {
     ui.save("long", null);
     interrupted = undefined;
@@ -1979,7 +2117,8 @@ function begin(cal = "", resume = false) {
           ? ". The app will lower the setpoint automatically, measure to " +
             scale.format(celsius(125)) +
             " and request Stop."
-          : ". " + field("foodSafety").textContent) +
+          : ". Set probe prediction if unused. " +
+            field("foodSafety").textContent) +
         " Stay nearby. If the page closes, the Nano may keep heating.",
     )
   )
@@ -2027,6 +2166,7 @@ function begin(cal = "", resume = false) {
   ui.save("paused", "");
   job = j;
   if (!cal) {
+    prepared = undefined;
     ui.save("selected2", field("pot").value);
     if (!resume)
       ui.save("recipe", {
@@ -2368,7 +2508,7 @@ function startLong() {
         hours +
         " verified hours on T" +
         (pin + 1) +
-        "? The Nano will keep holding until stopped. Keep the phone powered and this page visible. Check the water and remove any Nano timer.",
+        "? Set probe prediction if unused. The Nano will keep holding until stopped. Keep the phone powered and this page visible. Check the water and remove any Nano timer.",
     )
   )
     return;
@@ -2405,6 +2545,7 @@ function startLong() {
   };
   if (!lockCore(j, pin)) return;
   job = j;
+  prepared = undefined;
   const resume = !!interrupted;
   interrupted = undefined;
   lowReported = false;
@@ -2867,7 +3008,7 @@ setInterval(() => {
   }
   if (connected && (!last || Date.now() - last > 10000)) {
     core = undefined;
-    badge(true, "Stale");
+    badge(true, instant ? "Tip only" : "Stale");
   }
   if ((ready || water !== undefined) && Date.now() - bathAt > 15000) {
     ready = false;

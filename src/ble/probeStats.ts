@@ -49,6 +49,10 @@ export class ProbeStats {
   resets = 0;
   repeats = 0;
   sequence?: number;
+  private fullSeq?: number;
+  private fullAt = 0;
+  private fullGap = 0;
+  private fullCount = 0;
   disconnects = 0;
   downAt?: number;
   downtime = 0;
@@ -155,6 +159,12 @@ export class ProbeStats {
       else this.repeats++;
     }
     this.sequence = p.newest;
+    if (!p.mode && p.newest !== this.fullSeq) {
+      this.fullSeq = p.newest;
+      this.fullGap = Math.max(this.fullGap, ms - this.fullAt);
+      this.fullAt = ms;
+      this.fullCount++;
+    }
     this.log(
       ms,
       "READ " +
@@ -194,6 +204,9 @@ export class ProbeStats {
         this.timeouts + " timeouts",
         latency,
         "Seq " + (this.sequence ?? "—") + " · " + this.advances + " advances",
+        this.fullCount +
+          " distinct full samples · longest gap " +
+          seconds(Math.max(this.fullGap, ms - this.fullAt)),
         ...this.direct.stats(ms),
       ],
       link:

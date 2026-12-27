@@ -153,6 +153,7 @@ for (const mode of [
           if (mode === "pollTimeout") {
             if (reads === 1 || reads === 3) return view;
             if (reads >= 4) {
+              view.setUint32(4, 1, true);
               setColdSpot(820);
               return view;
             }
@@ -203,11 +204,11 @@ for (const mode of [
     }
     await page.click("#probe");
     if (mode === "stall") {
-      await page.clock.runFor(39000);
+      await page.clock.runFor(49000);
       await expect(page.locator("#pProgress")).toContainText("timed out");
       await expect(page.locator("#probe")).toBeEnabled();
     } else if (mode === "notifyAfterTimeout" || mode === "slowRead") {
-      await page.clock.runFor(mode === "slowRead" ? 22000 : 27000);
+      await page.clock.runFor(mode === "slowRead" ? 26000 : 36000);
       await expect(page.locator("#ps")).toHaveText("Online");
       await expect(page.locator("#core")).toHaveText("68.0°F");
       await page.click("#diagLink");
@@ -219,12 +220,12 @@ for (const mode of [
     } else if (mode === "recover") {
       await page.clock.runFor(8300);
       await expect(page.locator("#ps")).toHaveText("Retrying");
-      await page.clock.runFor(2200);
+      await page.clock.runFor(6000);
       await expect(page.locator("#ps")).toHaveText("Online");
       await expect(page.locator("#core")).toHaveText("68.0°F");
     } else if (mode === "pollTimeout") {
       await expect(page.locator("#ps")).toHaveText("Online");
-      await page.clock.runFor(11500);
+      await page.clock.runFor(16500);
       await expect(page.locator("#ps")).toHaveText("Stale");
       await expect(page.locator("#pProgress")).toContainText(
         "last reading repeated",
@@ -459,11 +460,16 @@ test("setup retries once and offers the selected probe without a second picker",
   await expect(page.locator("#pProgress")).toContainText(
     "retrying the same probe",
   );
-  await page.clock.runFor(2500);
+  await page.clock.runFor(3500);
+  await expect(page.locator("#pProgress")).toContainText(
+    "waiting for Bluetooth",
+  );
+  await page.clock.runFor(3000);
   await expect(page.locator("#pProgress")).toContainText(
     "could not open a session",
   );
   await page.click("#retryProbe");
+  await page.clock.runFor(6200);
   await expect(page.locator("#ps")).toHaveText("Online");
   await expect(page.locator("#retryProbe")).toBeHidden();
 });

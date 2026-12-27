@@ -55,7 +55,7 @@ Revision 1 control is retained for historical comparisons only. The current auto
 ## 3. Architecture
 
 ```
- Combustion probe --notify--> ProbeClient --+
+ Combustion probe --read/notify--> ProbeClient --+
                                             +--> Session --> UI, log
  Anova Nano <--write/notify--> NanoClient --+       |
         ^                                           v
@@ -230,6 +230,12 @@ The strongest clue came from pooling the 80 attempts by elapsed time until Bleak
 
 All 15 first-read failures reported a disconnect or a missing connection. All 36 fast returns used default Windows discovery. Waiting 0.8 seconds after a fast return still yielded six failures in 15 attempts. Session reuse or a disconnect still in progress could explain the pattern. The timing ranges are observations from this dataset. Do not reject a fast connection or hard-code a Windows threshold into the browser.
 
+#### Windows HCI trace and browser recovery
+
+In a separate 40-attempt run, 24 first reads succeeded, eight attempts failed during setup and eight failed on the first read. All eight first-read failures coincided with a host disconnect command within 2 ms of opening another session after a three-second pause. No new connection was requested during those eight attempts. The local controller reported reason `0x16`. Five read requests reached the controller during teardown. Three came too late to reach it. The trace does not establish the cause of all setup failures.
+
+The Windows experiment that explicitly released the connection, waited six seconds and checked OS disconnection twice yielded 39/40 first reads. Signal strength and probe mode also differed. Web Bluetooth cannot confirm OS teardown, so the app uses a six-second minimum after release and backs off on repeated losses. It retries a rejected network read once while GATT still reports connected. A timeout requires releasing the old connection before a new attempt. A successful fast setup remains usable. The app never rejects a link solely because of its setup time.
+
 #### Next experiment on Android
 
 1. Measure from device selection through connection, service lookup, status lookup, first valid packet and first new eight-sensor measurement. Record disconnect events, repeated sequences and mode separately. Exclude time spent in the picker.
@@ -250,9 +256,9 @@ In separate one-minute runs we polled status about every two seconds while liste
 
 The probe stayed in Normal mode for the minute after clearing. We cannot tell whether the target caused a persistent change or the probe independently detected insertion. Repeat from a confirmed Instant Read baseline before relying on this behavior. The 35.5-second gap shows how a healthy connection could cross a 30-second freshness limit. It does not establish the cause of any previous cook pause.
 
-**Tested procedure, proposed app integration.** The desktop test used [Combustion's Set Prediction command](https://github.com/combustion-inc/combustion-documentation/blob/main/probe_ble_specification.rst) over Nordic UART. The web app does not yet write prediction settings.
+**Prediction integration.** The desktop test used [Combustion's Set Prediction command](https://github.com/combustion-inc/combustion-documentation/blob/main/probe_ble_specification.rst) over Nordic UART. The app requests this optional service when selecting the probe. It serializes commands with status reads, checks prediction readback and reports failures without overriding normal telemetry checks.
 
-- After establishing a usable link, read and preserve the original prediction mode and target. Leave a pre-existing user prediction alone. Only configure prediction for a cook, never as part of pairing.
+- After establishing a usable link, read and preserve the original prediction mode and target. Leave a pre-existing user prediction alone. Configure prediction for automatic and long cooks or an explicit **Prepare probe** action. Pairing alone does not set a target.
 - Subscribe to UART TX before writing command `0x05` to RX. Pack the target in tenths of °C in bits 0–9 and Time to Removal mode (`1`) in bits 10–11 of a little-endian word. The 130°F test used 544, giving payload `20 06` in hex.
 - Check the success response and independently verify prediction mode and target in status bytes 23–29. Verify sensor mode separately in byte 21. The target persisted across reconnects. Read it back before considering another write.
 - Continue using Sous Speed's locked core, freshness checks and estimator. The probe prediction does not control the Nano. Restore a setting only if the app changed it and it still matches the app's value. Verify restoration and surface any failure. In this test the initial and restored mode and target were both zero.

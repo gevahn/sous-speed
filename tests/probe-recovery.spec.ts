@@ -1,0 +1,106 @@
+import { test, expect } from "@playwright/test";
+test.beforeEach(async ({ page }) => {
+  await page.clock.install();
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.addInitScript(() => {
+    let calls = 0,
+      seq = 0,
+      raw = 0;
+    const data = Object.assign(new EventTarget(), {
+      properties: { read: true, notify: true },
+      readValue: async () => {
+        if (!calls++)
+          throw new DOMException("Transient failure", "NetworkError");
+        const v = new DataView(new ArrayBuffer(30));
+        v.setUint32(4, ++seq, true);
+        v.setUint8(21, raw && !sessionStorage.tip ? 0 : 1);
+        v.setUint8(23, raw ? 17 : 1);
+        v.setUint16(24, raw, true);
+        let bits = 0n;
+        for (let i = 0; i < 8; i++) bits |= 800n << BigInt(i * 13);
+        for (let i = 8; i <= 20; i++) {
+          v.setUint8(i, Number(bits & 255n));
+          bits >>= 8n;
+        }
+        return v;
+      },
+    });
+    const tx = Object.assign(new EventTarget(), {
+      value: new DataView(Uint8Array.of(202, 254, 93, 20, 5, 1, 0).buffer),
+      startNotifications: async () => {},
+    });
+    const rx = {
+      properties: { write: true },
+      writeValueWithResponse: async (b: Uint8Array) => {
+        raw = (b[6] | (b[7] << 8)) & 1023;
+        sessionStorage.writes = (sessionStorage.writes || "") + raw + ",";
+        tx.dispatchEvent(new Event("characteristicvaluechanged"));
+      },
+    };
+    const gatt = {
+      connected: false,
+      async connect() {
+        sessionStorage.opens = (sessionStorage.opens || "") + "1";
+        this.connected = true;
+        return this;
+      },
+      getPrimaryService: async (id: string) => ({
+        getCharacteristic: async (c: string) =>
+          id.startsWith("6e40") ? (c.startsWith("6e400002") ? rx : tx) : data,
+      }),
+      disconnect() {
+        this.connected = false;
+        device.dispatchEvent(new Event("gattserverdisconnected"));
+      },
+    };
+    const device = Object.assign(new EventTarget(), { id: "cpt", gatt });
+    window.addEventListener("test-drop", () => gatt.disconnect());
+    Object.defineProperty(navigator, "bluetooth", {
+      value: {
+        requestDevice: async (opts: any) => {
+          if (
+            sessionStorage.picked ||
+            !opts.optionalServices.some((s: string) => s.startsWith("6e400001"))
+          )
+            throw Error("permission or picker");
+          sessionStorage.picked = "1";
+          return device;
+        },
+      },
+    });
+  });
+  await page.goto("/");
+  await page.click("#probe");
+  await expect(page.locator("#prepProbe")).toBeVisible();
+  expect(await page.evaluate(() => sessionStorage.writes)).toBeUndefined();
+  await page.click("#prepProbe");
+  await page.clock.runFor(4500);
+  await expect(page.locator("#predictionNote")).toContainText("verified");
+  await expect(page.locator("#core")).toContainText("68.0");
+});
+test("preparation survives link loss, retries without the picker and restores once", async ({
+  page,
+}) => {
+  await page.evaluate(() => window.dispatchEvent(new Event("test-drop")));
+  await page.clock.runFor(4000);
+  await expect(page.locator("#ps")).toHaveText("Retrying");
+  expect(await page.evaluate(() => sessionStorage.opens)).toBe("1");
+  await page.clock.runFor(2500);
+  await expect(page.locator("#ps")).toHaveText("Online");
+  expect(await page.evaluate(() => sessionStorage.opens)).toBe("11");
+  await page.click("#clearProbe");
+  await page.clock.runFor(4500);
+  expect(await page.evaluate(() => sessionStorage.writes)).toMatch(/^\d+,0,$/);
+  await expect(page.locator("#clearProbe")).toBeHidden();
+});
+test("instant packets do not replace or refresh the last full reading", async ({
+  page,
+}) => {
+  await page.evaluate(() => (sessionStorage.tip = "1"));
+  await page.clock.runFor(3500);
+  await expect(page.locator("#core")).toContainText("68.0");
+  await page.clock.runFor(8000);
+  await expect(page.locator("#core")).not.toContainText("68.0");
+  await expect(page.locator("#ps")).toHaveText("Tip only");
+  expect(await page.evaluate(() => sessionStorage.opens)).toBe("1");
+});

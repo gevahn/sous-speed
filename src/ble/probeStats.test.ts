@@ -49,6 +49,25 @@ test("identical temperatures are independent of GATT sequence advancement and pa
   expect(s.disconnects).toBe(1);
 });
 
+test("counts full sequences separately when tip-only packets interleave", () => {
+  const stats = new ProbeStats(0, true);
+  const frame = new Uint8Array(30);
+  for (const [ms, seq, mode] of [
+    [500, 1, 0],
+    [1000, 1, 1],
+    [1500, 1, 0],
+    [7000, 2, 1],
+    [12000, 3, 0],
+  ]) {
+    frame[4] = seq;
+    frame[21] = mode;
+    stats.read(ms, 10, frame);
+  }
+  expect(stats.stats(13000).direct.join(" ")).toContain(
+    "2 distinct full samples · longest gap 11.5 s",
+  );
+});
+
 test("diagnostic summary distinguishes setup failure from stalled status reads", () => {
   const s = new ProbeStats(0, false);
   s.stage(0, "Open connection");
