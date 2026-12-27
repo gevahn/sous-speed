@@ -1,3 +1,4 @@
+import type { ProbeHistory } from "./probeHistory";
 import { celsius } from "../temperature";
 
 export const tolerance = 1 / 1.8;
@@ -18,6 +19,7 @@ export function duration(ms: number) {
     .join(":");
 }
 export type Checkpoint = {
+  history?: ProbeHistory;
   target: number;
   hours: number;
   nano: string;

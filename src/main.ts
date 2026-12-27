@@ -6,6 +6,13 @@ import {
   connectProbe,
   SensorReadCancelled,
 } from "./ble/link";
+import {
+  appendHistory,
+  historyCsv,
+  trackHistory,
+  validHistory,
+} from "./control/probeHistory";
+import { tolerance } from "./control/longCook";
 import { Prediction } from "./ble/prediction";
 import { diagnostics } from "./ble/diagnostics";
 import { shareText } from "./share";
@@ -466,7 +473,9 @@ function desiredPrediction() {
   if (job) return job.cal ? undefined : Math.round(job.cfg.target * 10);
   return prepared;
 }
-function managePrediction(d: BluetoothDevice, signal: AbortSignal) {
+// A stalled optional history request must not force repeated GATT reconnects.
+const historyCooldown = new WeakMap<Checkpoint, number>();
+function manageProbe(d: BluetoothDevice, signal: AbortSignal) {
   const manager = new Prediction(
     d,
     signal,
@@ -480,7 +489,68 @@ function managePrediction(d: BluetoothDevice, signal: AbortSignal) {
       if (state === "done") prepared = undefined;
     },
   );
-  return (b: Uint8Array) => manager.status(b);
+  let failures = 0;
+  return async (b: Uint8Array) => {
+    const c = job?.hold?.data ?? interrupted;
+    const time = Date.now();
+    const before = c?.history?.through;
+    const h = c && d.id === c.probe ? trackHistory(c, b, time) : undefined;
+    if (h && before !== undefined && h.through > before + 1) {
+      job?.hold?.breakInterval(time);
+      ui.save("long", c);
+    }
+    await manager.status(b);
+    const current = () =>
+      !signal.aborted && c === (job?.hold?.data ?? interrupted);
+    const gap = h?.pending[0];
+    if (
+      !c ||
+      !h ||
+      !gap ||
+      !current() ||
+      document.hidden ||
+      failures >= 2 ||
+      time < (historyCooldown.get(c) ?? 0)
+    )
+      return;
+    // Yield to a live status poll between batches. Never feed a historical
+    // record to sample(), the controller or the verified hold clock.
+    try {
+      const samples = await manager.readLogs(
+        gap.first,
+        Math.min(gap.first + 59, gap.last),
+      );
+      if (!current()) return;
+      appendHistory(h, samples);
+      failures = 0;
+      h.retry = false;
+      const excursion =
+        c.reached &&
+        samples.some(
+          (x) => Math.abs(x.t[c.sensor] - c.target) > tolerance + 1e-9,
+        );
+      if (excursion || !h.pending.length) {
+        const note =
+          "Recovered " +
+          h.samples.length +
+          " probe readings in this cook. " +
+          (excursion
+            ? "Locked sensor outside target band during a gap. Check the cook. "
+            : "") +
+          "Gap time excluded.";
+        holdEvent(c, note, excursion);
+      } else ui.save("long", c);
+    } catch (e) {
+      if (!current()) return;
+      failures++;
+      log("Probe history · " + String(e));
+      h.retry = true;
+      if (e instanceof BluetoothTimeout)
+        historyCooldown.set(c, Date.now() + 60000);
+      ui.save("long", c);
+      if (e instanceof BluetoothTimeout) throw e;
+    }
+  };
 }
 function prepareTarget() {
   return interrupted?.target ?? (long.selected ? long.target : target);
@@ -717,7 +787,7 @@ async function connect(
           lost,
           attempt,
           bt.read,
-          (signal) => managePrediction(d!, signal),
+          (signal) => manageProbe(d!, signal),
         );
       else sample(sim.sample());
       if (disconnected) return;
@@ -1291,6 +1361,26 @@ function logRow(state: string) {
   sent = undefined;
   alerts = "";
 }
+function exportHistory(c?: Checkpoint) {
+  if (c?.history?.samples.length)
+    ui.download("probe-history-" + c.started + ".csv", historyCsv(c));
+}
+field("holdExport").onclick = () =>
+  exportHistory(job?.hold?.data ?? interrupted);
+function showArchivedHistory() {
+  const c = ui.get<Checkpoint | null>("latestProbeHistory", null);
+  const available =
+    c &&
+    validCheckpoint(c) &&
+    c.history &&
+    validHistory(c.history) &&
+    c.history.samples.length;
+  field("pastRecovery").hidden = !available;
+  field("pastRecovery").onclick = () => {
+    if (available) exportHistory(c);
+  };
+}
+showArchivedHistory();
 function endSession(reason: string) {
   if (!mock && (ownedPrediction(probeId) || prepared)) {
     prepared = 0;
@@ -1302,6 +1392,11 @@ function endSession(reason: string) {
     );
   }
   if (job?.hold || interrupted) {
+    const c = job?.hold?.data ?? interrupted;
+    if (c?.history?.samples.length) {
+      ui.save("latestProbeHistory", { ...c, nano: "", probe: "", events: [] });
+      showArchivedHistory();
+    }
     ui.save("long", null);
     interrupted = undefined;
     lastAlert = 0;
@@ -2546,6 +2641,8 @@ function startLong() {
     hold: new HoldClock(data, now),
   };
   if (!lockCore(j, pin)) return;
+  if (!interrupted && lastProbeFrame && !mock)
+    trackHistory(data, lastProbeFrame, last);
   job = j;
   prepared = undefined;
   const resume = !!interrupted;
@@ -2696,6 +2793,7 @@ function setupFlow() {
   }
   const saved = ui.get<Checkpoint | null>("long", null);
   if (!stopPending && !prior && !recover && saved && validCheckpoint(saved)) {
+    if (saved.history && !validHistory(saved.history)) delete saved.history;
     interrupted = saved;
     pauseReason = "Monitoring interrupted by reload";
     saved.events.push(new Date().toLocaleString() + " · " + pauseReason);

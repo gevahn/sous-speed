@@ -5,6 +5,7 @@ import {
   type Checkpoint,
   type HoldClock,
 } from "./control/longCook";
+import { historyStats, pendingSamples } from "./control/probeHistory";
 import { celsius, type Temperature } from "./temperature";
 
 const field = (id: string) => document.getElementById(id) as HTMLInputElement;
@@ -103,6 +104,39 @@ export function longPanel() {
           " h at " +
           fmt(t),
       );
+      const h = c.history,
+        count = h?.samples.length ?? 0;
+      const parts: string[] = [];
+      if (h) {
+        if (count) {
+          const { min, max, outside } = historyStats(c);
+          parts.push(
+            count +
+              " recovered readings · T" +
+              (pin + 1) +
+              " " +
+              fmt(min) +
+              " – " +
+              fmt(max) +
+              " · " +
+              outside +
+              " outside the target band.",
+          );
+        }
+        if (h.warning) parts.push(h.warning);
+        else if (h.pending.length)
+          parts.push(
+            pendingSamples(h) +
+              " readings pending." +
+              (h.retry
+                ? " Check probe history access and reconnect if needed."
+                : ""),
+          );
+        if (h.missing) parts.push(h.missing + " no longer on the probe.");
+        if (parts.length) parts.push("Probe history only. Gap time excluded.");
+      }
+      text("holdRecovered", parts.join(" "));
+      field("holdExport").hidden = !count;
       const events = field("holdEvents");
       if (
         events.firstElementChild?.textContent !== c.events.at(-1) ||
