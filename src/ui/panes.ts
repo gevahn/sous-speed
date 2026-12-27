@@ -61,8 +61,8 @@ export function panes(mock: boolean) {
 <p>Insert into the thickest meat, clear of bone and air pockets. Check the selected sensor before locking it. Use a fully charged probe rated for this immersion.</p>
 </div>
 <div id="holdProgress" hidden>
-<div class="livePair"><span>Bath <b id="holdWater"></b></span><span id="holdPin"></span><span>Core <b id="holdCore"></b></span></div>
-<div class="holdMeter"><span>Verified time at temperature</span><b id="heldTime"></b><progress id="heldBar" max="1" value="0"></progress><div id="holdRemaining"></div></div>
+<div class="livePair"><span>Bath <b id="holdWater"></b></span><span id="holdPin"></span><span><span id="holdCoreLabel">Core</span> <b id="holdCore"></b></span></div>
+<div class="holdMeter"><span id="holdTimeLabel">Verified time at temperature</span><b id="heldTime"></b><div id="holdSplit"></div><progress id="heldBar" max="1" value="0"></progress><div id="holdRemaining"></div></div>
 <p id="holdTotal"></p>
 <p id="holdRecovered" role="status"></p>
 <button id="holdExport" hidden>Recovered readings CSV</button>
@@ -401,7 +401,12 @@ export function panes(mock: boolean) {
         const seconds = Number(h.lines.at(-1)?.split(",")[col]);
         if (Number.isFinite(seconds))
           label.textContent +=
-            " · " + duration(seconds * 1000) + " at temperature";
+            " · " + duration(seconds * 1000) + " measured at temperature";
+        const modelCol = h.lines[0].split(",").indexOf("estimatedSeconds");
+        const estimated = Number(h.lines.at(-1)?.split(",")[modelCol]);
+        if (Number.isFinite(estimated) && estimated > 0)
+          label.textContent +=
+            " + " + duration(estimated * 1000) + " estimated";
       }
       csv.textContent = "CSV";
       csv.onclick = () =>
@@ -480,7 +485,7 @@ export function panes(mock: boolean) {
       title,
       id: new Date().toISOString(),
       lines: [
-        "time,T1,T2,T3,T4,T5,T6,T7,T8,coreSensor,bath,sent,readback,state,alerts,suggested,probeEstimate,center,tauSeconds,fitRMSE,uncertainty,quarterInch,probeSeconds,cut,diffusivityMM2s,requestedBoostF,controlMode,reportedCoreSensor,meatCount,probeMode,predictionState,probeStatus,fitSource,fitGood,lockedCoreSensor,thicknessMM,verifiedSeconds,holdHours",
+        "time,T1,T2,T3,T4,T5,T6,T7,T8,coreSensor,bath,sent,readback,state,alerts,suggested,probeEstimate,center,tauSeconds,fitRMSE,uncertainty,quarterInch,probeSeconds,cut,diffusivityMM2s,requestedBoostF,controlMode,reportedCoreSensor,meatCount,probeMode,predictionState,probeStatus,fitSource,fitGood,lockedCoreSensor,thicknessMM,verifiedSeconds,holdHours,estimatedSeconds,modeledCoreC",
       ],
     };
     history.unshift(active);

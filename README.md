@@ -39,10 +39,11 @@ With the Nano idle, tap **Start automatic**. Check the suggested sensor during p
 
 Charge the probe, clear the Nano timer and tap **Test alarm**. Check the sensor, then start a constant bath or monitor a Nano already running at the target.
 
-- The clock counts only while fresh readings put **both the locked core and the bath within 1°F of the target**. Allow extra time for warmup and check the water level throughout.
-- After warmup, 30 seconds outside that range triggers an alarm. At the time goal, the phone alerts you and **the Nano keeps holding until you stop it**.
-- Progress saves locally every 10 seconds. After an interruption, check the cooker and food, reconnect the same devices and choose **Resume monitoring**. The Nano must still be running at the target.
-- After a gap, the app looks for missing readings in the same probe session and shows the locked sensor’s temperature range. The probe can’t confirm the bath temperature, so that time stays off the clock. Tap **Recovered readings CSV** during the cook or **Logs → Latest recovered probe readings · CSV** after stopping or archiving.
+- The clock counts when the bath and core are both within 1°F of the target. It shows **measured and estimated time separately** and alerts when their sum reaches your goal. The Nano keeps holding until you stop it.
+- If the probe drops, the app estimates the core from the last locked reading and the live bath. It uses a 2-inch slab until it can fit a heating rate from your cook. This approximation can be inaccurate for bone-in cuts and long gaps. Check the bag if the probe stays offline. Fresh readings from the locked sensor take over automatically.
+- Check the water level throughout. The app alerts after a minute without the probe or 30 seconds outside the target band after warmup. Loss of the Nano still pauses monitoring.
+- Progress saves locally every 10 seconds. After a pause or reload, check the cooker and food, reconnect the same devices and choose **Resume monitoring**. The Nano must still be running at the target.
+- After a gap, the app looks for missing readings in the same probe session and shows the locked sensor’s temperature range. Recovered readings help you review an outage. They never add time or turn estimates into measured time. Tap **Recovered readings CSV** during the cook or **Logs → Latest recovered probe readings · CSV** after stopping or archiving.
 
 Presets are cooking preferences. The app can’t verify pasteurization. [FoodSafety.gov](https://www.foodsafety.gov/food-safety-charts/safe-minimum-internal-temperatures) recommends 145°F plus three minutes of rest for whole beef steaks and 165°F for poultry.
 

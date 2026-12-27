@@ -1,5 +1,6 @@
 import {
   duration,
+  totalTime,
   tolerance,
   validHold,
   type Checkpoint,
@@ -71,29 +72,52 @@ export function longPanel() {
     field("holdClear").disabled = i.busy;
     field("holdHistory").hidden = !c;
     const fmt = (v?: number) => (v === undefined ? "—" : d.format(v));
-    const phase = clock
-      ? c?.completed
-        ? "Holding"
-        : c?.reached
-          ? "Monitoring"
-          : "Warming"
-      : paused
-        ? "Paused"
-        : "Setup";
+    const phase =
+      clock?.estimate !== undefined
+        ? "Estimating"
+        : clock
+          ? c?.completed
+            ? "Holding"
+            : c?.reached
+              ? "Monitoring"
+              : "Warming"
+          : paused
+            ? "Paused"
+            : "Setup";
     text("holdPhase", phase);
     if (c) {
       text("holdWater", fmt(i.water));
-      text("holdCore", fmt(i.core));
-      text("holdPin", "Locked T" + (pin + 1));
-      text("heldTime", duration(c.verified));
-      field("heldBar").value = String(
-        Math.min(1, c.verified / (hours * 3600000)),
+      text(
+        "holdCoreLabel",
+        clock?.estimate !== undefined ? "Estimated core" : "Core",
       );
+      text("holdCore", fmt(clock?.estimate ?? i.core));
+      text("holdPin", "Locked T" + (pin + 1));
+      const total = totalTime(c);
+      text(
+        "holdTimeLabel",
+        c.estimated
+          ? "Time at temperature · includes estimates"
+          : "Verified time at temperature",
+      );
+      text(
+        "holdSplit",
+        c.estimated
+          ? duration(c.verified) +
+              " measured + " +
+              duration(c.estimated) +
+              " estimated"
+          : "",
+      );
+      text("heldTime", duration(total));
+      field("heldBar").value = String(Math.min(1, total / (hours * 3600000)));
       text(
         "holdRemaining",
         c.completed
-          ? "Goal reached · Hold until Stop"
-          : duration(hours * 3600000 - c.verified) + " remaining",
+          ? c.estimated
+            ? "Estimated goal reached · Hold until Stop"
+            : "Goal reached · Hold until Stop"
+          : duration(hours * 3600000 - total) + " remaining",
       );
       text(
         "holdTotal",
@@ -133,7 +157,8 @@ export function longPanel() {
                 : ""),
           );
         if (h.missing) parts.push(h.missing + " no longer on the probe.");
-        if (parts.length) parts.push("Probe history only. Gap time excluded.");
+        if (parts.length)
+          parts.push("Recovered readings do not add verified time.");
       }
       text("holdRecovered", parts.join(" "));
       field("holdExport").hidden = !count;
@@ -162,7 +187,7 @@ export function longPanel() {
             d.difference(tolerance) +
             " of " +
             fmt(t) +
-            ". Alert at " +
+            ". Probe gaps use estimated core with live bath readings. Alert at " +
             hours +
             " h and keep holding."
         : "Choose " +
@@ -201,7 +226,12 @@ export function longPanel() {
     text(
       "holdStatus",
       clock
-        ? clock.status +
+        ? (clock.estimate !== undefined
+            ? "Probe offline · " +
+              (clock.model.fitted ? "Fitted model" : "2-inch model") +
+              " · "
+            : "") +
+            clock.status +
             (i.low ? " · Probe battery low" : "") +
             (i.awake ? "" : " · Keep screen awake manually")
         : (paused ? i.reason + " · Gap excluded. " : "") +

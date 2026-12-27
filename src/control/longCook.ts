@@ -1,3 +1,4 @@
+import { HoldProjection } from "./holdProjection";
 import type { ProbeHistory } from "./probeHistory";
 import { celsius } from "../temperature";
 
@@ -27,11 +28,15 @@ export type Checkpoint = {
   sensor: number;
   started: number;
   verified: number;
+  estimated?: number;
   bathReady: boolean;
   reached: boolean;
   completed: boolean;
   events: string[];
 };
+export function totalTime(c: Checkpoint) {
+  return c.verified + (c.estimated ?? 0);
+}
 export function validCheckpoint(c: Checkpoint) {
   return (
     c &&
@@ -44,11 +49,13 @@ export function validCheckpoint(c: Checkpoint) {
     Number.isFinite(c.started) &&
     Number.isFinite(c.verified) &&
     c.verified >= 0 &&
-    c.verified <= Number.MAX_SAFE_INTEGER &&
+    (c.estimated === undefined ||
+      (Number.isFinite(c.estimated) && c.estimated >= 0)) &&
+    totalTime(c) <= Number.MAX_SAFE_INTEGER &&
     [c.bathReady, c.reached, c.completed].every(
       (v) => typeof v === "boolean",
     ) &&
-    c.completed === c.verified >= c.hours * 3600000 &&
+    c.completed === totalTime(c) >= c.hours * 3600000 &&
     Array.isArray(c.events) &&
     c.events.every((v) => typeof v === "string")
   );
@@ -61,6 +68,16 @@ type Sample = {
   core?: number;
 };
 export class HoldClock {
+  readonly model = new HoldProjection();
+  estimate?: number;
+  private offlineAt = 0;
+  private invalidAt?: number;
+  invalidFor(now: number, invalid: boolean) {
+    if (!invalid) this.invalidAt = undefined;
+    else this.invalidAt ??= now;
+    return (now - (this.invalidAt ?? now)) / 1000;
+  }
+  private gapAlerted = false;
   private previous?: number;
   private outsideSince?: number;
   private warned = false;
@@ -78,8 +95,65 @@ export class HoldClock {
     this.after = now;
     this.status = "Monitoring interrupted";
   }
-  // Credit only intervals bounded by fresh readings from BOTH devices.
-  sample({ now, bathAt, coreAt, bath, core }: Sample) {
+  // Change sources only at interval boundaries. An estimate never becomes
+  // a verified reading, including when the probe catches up after a gap.
+  monitor(input: Sample, missing: boolean) {
+    const { now, bathAt, bath } = input;
+    const events: { message: string; alarm: boolean }[] = [];
+    if (
+      missing &&
+      bath !== undefined &&
+      Number.isFinite(bath) &&
+      bathAt <= now &&
+      now - bathAt <= 15000
+    ) {
+      const core = this.model.project(bathAt / 1000, bath);
+      if (core !== undefined) {
+        if (this.estimate === undefined) {
+          this.breakInterval(now);
+          this.offlineAt = now;
+          this.gapAlerted = false;
+          events.push({
+            alarm: false,
+            message: "Probe signal lost. Estimating core from the live bath.",
+          });
+        }
+        this.estimate = core;
+        if (!this.gapAlerted && now - this.offlineAt >= 60000) {
+          this.gapAlerted = true;
+          events.push({
+            alarm: true,
+            message:
+              "Probe offline for one minute. Core is estimated. Check the bag and probe. Bath monitoring continues.",
+          });
+        }
+        const e = this.sample({ ...input, core, coreAt: bathAt }, true);
+        if (e) events.push(e);
+        return events;
+      }
+    }
+    if (this.estimate !== undefined) {
+      if (input.core !== undefined && now - input.coreAt < 10000) {
+        const error = Math.abs(input.core - this.estimate);
+        events.push({
+          alarm: error > tolerance,
+          message:
+            "Live T" +
+            (this.data.sensor + 1) +
+            " restored. " +
+            (error > tolerance
+              ? "Reading differs from the model by more than 1°F. Check placement."
+              : "Using live probe readings."),
+        });
+      }
+      this.estimate = undefined;
+      this.breakInterval(now);
+    }
+    const event = this.sample(missing ? { ...input, core: undefined } : input);
+    if (event) events.push(event);
+    return events;
+  }
+  sample({ now, bathAt, coreAt, bath, core }: Sample, modeled = false) {
     const c = this.data;
     const at = Math.min(coreAt, bathAt);
     if (
@@ -137,7 +211,11 @@ export class HoldClock {
       }
       return;
     }
-    this.status = c.completed ? "Complete · Holding" : "Counting";
+    this.status = c.completed
+      ? "Complete · Holding"
+      : modeled
+        ? "Counting estimated time"
+        : "Counting";
     const previous = this.previous;
     if (previous !== undefined && at < previous) {
       this.breakInterval(previous);
@@ -154,7 +232,9 @@ export class HoldClock {
       c.reached = true;
       return {
         alarm: false,
-        message: "Core and bath at temperature. Timer started.",
+        message: modeled
+          ? "Estimated core and bath in range. Estimated timing started."
+          : "Core and bath at temperature. Timer started.",
       };
     }
     if (recovered)
@@ -169,15 +249,20 @@ export class HoldClock {
         message: "Monitoring gap. Unverified time excluded.",
       };
     const goal = c.hours * 3600000;
-    c.verified += at - previous;
-    if (!c.completed && c.verified >= goal) {
+    if (modeled) c.estimated = (c.estimated ?? 0) + (at - previous);
+    else c.verified += at - previous;
+    if (!c.completed && totalTime(c) >= goal) {
       c.completed = true;
       this.status = "Complete · Holding";
       return {
         alarm: true,
         message:
           c.hours +
-          " hours at temperature complete. The Nano will keep holding until you stop it.",
+          (c.estimated
+            ? " h estimated goal reached. Includes " +
+              duration(c.estimated) +
+              " modeled time. Check the food and probe. The Nano will keep holding until you stop it."
+            : " hours at temperature complete. The Nano will keep holding until you stop it."),
       };
     }
   }

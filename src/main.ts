@@ -606,7 +606,7 @@ function manageProbe(d: BluetoothDevice, signal: AbortSignal) {
           (excursion
             ? "Locked sensor outside target band during a gap. Check the cook. "
             : "") +
-          "Gap time excluded.";
+          "Recovered readings do not add verified time.";
         holdEvent(c, note, excursion);
       } else ui.save("long", c);
     } catch (e) {
@@ -728,7 +728,8 @@ async function connect(
         predictionNote("Probe disconnected · target verification pending");
       if (!probeReady) bt.stage("Failed");
       bt.link(false);
-      if (job?.hold) pauseFlow("Probe disconnected", false);
+      if (job?.hold && job.hold.estimate === undefined)
+        job.hold.breakInterval(Date.now());
       connected = false;
       latest = undefined;
       core = undefined;
@@ -1005,7 +1006,8 @@ async function connect(
             "Probe prediction may still be set. Reconnect to restore it.",
           );
         bt.finish("Disconnected");
-        if (job?.hold) pauseFlow("Probe disconnected", false);
+        if (job?.hold && job.hold.estimate === undefined)
+          job.hold.breakInterval(Date.now());
         connected = false;
         latest = undefined;
         core = undefined;
@@ -1412,7 +1414,7 @@ function persist(cfg: Setup | null) {
 }
 function observe(p: ReturnType<typeof probe>, now: number) {
   latest = p;
-  if (job && !job.cal && now - tracker.at >= 30000)
+  if (job && !job.cal && !job.hold && now - tracker.at >= 30000)
     pauseFlow("No valid probe reading for 30 seconds", true);
   const prior = tracker.reason;
   const usable = tracker.read(p.t[p.core], p.mode, p.prediction, now);
@@ -1486,6 +1488,8 @@ function logRow(state: string) {
       : undefined,
     job?.hold ? job.hold.data.verified / 1000 : undefined,
     job?.hold?.data.hours,
+    job?.hold ? (job.hold.data.estimated ?? 0) / 1000 : undefined,
+    job?.hold?.estimate,
   ]);
   sent = undefined;
   alerts = "";
@@ -2645,13 +2649,45 @@ function renderLong() {
     awake: !!wake,
   });
 }
+function anchorHold(clock: HoldClock) {
+  if (
+    !latest ||
+    water === undefined ||
+    latest.core !== clock.data.sensor ||
+    !tracker.usable ||
+    tracker.at !== last
+  )
+    return;
+  clock.model.observe({
+    time: last / 1000,
+    bath: water,
+    t: latest.t,
+    locked: clock.data.sensor,
+    meatCount: latest.meatCount,
+  });
+}
 function tickHold(clock: HoldClock, now: number) {
   if (busy) return;
   const c = clock.data;
-  const issue = guard((now - tracker.at) / 1000, 0, document.hidden);
+  const missing = !connected || !latest || now - last >= 10000;
+  // Model only a missing stream. Live invalid placement or sensor errors
+  // still require inspection, even if the Nano remains healthy.
+  const usable =
+    !missing &&
+    tracker.usable &&
+    tracker.at === last &&
+    latest?.core === c.sensor;
+  const issue = guard(
+    clock.invalidFor(now, !missing && !usable),
+    0,
+    document.hidden,
+  );
   if (
     issue ||
     now - bathAt > 15000 ||
+    bathAt > now ||
+    water === undefined ||
+    !Number.isFinite(water) ||
     !control ||
     control.fault ||
     !ready ||
@@ -2671,20 +2707,18 @@ function tickHold(clock: HoldClock, now: number) {
     pauseFlow("Check motor and bath setpoint", false);
     return;
   }
-  const event = clock.sample({
-    now,
-    coreAt: tracker.at,
-    bathAt,
-    bath: water,
-    core:
-      connected &&
-      tracker.usable &&
-      tracker.at === last &&
-      latest?.core === c.sensor
-        ? tracker.value
-        : undefined,
-  });
-  if (event) holdEvent(c, event.message, event.alarm);
+  if (usable) anchorHold(clock);
+  const events = clock.monitor(
+    {
+      now,
+      coreAt: tracker.at,
+      bathAt,
+      bath: water,
+      core: usable ? tracker.value : undefined,
+    },
+    missing,
+  );
+  for (const event of events) holdEvent(c, event.message, event.alarm);
   if (latest?.low && !lowReported) {
     lowReported = true;
     holdEvent(c, "Probe battery low. Monitoring may stop.", true);
@@ -2733,9 +2767,9 @@ function startLong() {
         scale.format(t) +
         " for " +
         hours +
-        " verified hours on T" +
+        " hours on T" +
         (pin + 1) +
-        "? Set probe prediction if unused. The Nano will keep holding until stopped. Keep the phone powered and this page visible. Check the water and remove any Nano timer.",
+        "? Probe outages count as estimated time using the live bath. Set probe prediction if unused. The Nano will keep holding until stopped. Keep the phone powered and this page visible. Check the water and remove any Nano timer.",
     )
   )
     return;
@@ -2771,6 +2805,7 @@ function startLong() {
     hold: new HoldClock(data, now),
   };
   if (!lockCore(j, pin)) return;
+  anchorHold(j.hold!);
   if (!interrupted && lastProbeFrame && !mock)
     trackHistory(data, lastProbeFrame, last);
   job = j;

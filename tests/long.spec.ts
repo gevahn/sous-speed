@@ -34,23 +34,28 @@ test("shank preset locks a chosen channel, counts after warmup and alerts withou
   await page.getByRole("button", { name: "Graph" }).click();
   await expect(page.locator("#history canvas")).toBeVisible();
 });
-test("probe drop suspends the timer until reviewed and resume excludes the gap", async ({
+test("probe drop uses live bath and model until the original sensor returns", async ({
   page,
 }) => {
   await page.click("#holdStart");
   await page.clock.runFor(470000);
   await page.click("#probe");
-  await expect(page.locator("#alarm")).toContainText("Probe disconnected");
-  await page.click("#dismiss");
   const before = await page.textContent("#heldTime");
   expect(before).not.toBe("00:00:00");
   await page.clock.runFor(45000);
-  await page.click("#probe");
-  await expect(page.locator("#holdStart")).toBeEnabled();
-  await page.click("#holdStart");
-  await expect(page.locator("#heldTime")).toHaveText(before!);
-  await page.clock.runFor(11000);
+  await expect(page.locator("#holdPhase")).toHaveText("Estimating");
+  await expect(page.locator("#holdCoreLabel")).toHaveText("Estimated core");
+  await expect(page.locator("#core")).toContainText("—");
   await expect(page.locator("#heldTime")).not.toHaveText(before!);
+  await expect(page.locator("#holdSplit")).toContainText(before! + " measured");
+  await expect(page.locator("dialog")).not.toBeVisible();
+  await page.click("#probe");
+  await page.clock.runFor(11000);
+  await expect(page.locator("#holdPhase")).toHaveText("Monitoring");
+  await expect(page.locator("#holdStart")).toBeHidden();
+  await expect(page.locator("#holdSplit")).not.toContainText(
+    before! + " measured",
+  );
   await page.reload();
   await expect(page.locator("#holdPhase")).toHaveText("Paused");
   await expect(page.locator("#state")).toHaveText("Idle");
@@ -104,4 +109,40 @@ test("attach to a running bath with no setpoint or start command", async ({
   await expect(page.locator("#holdPhase")).toHaveText("Warming");
   expect(await commands()).toBe(before);
   await page.click("#stop");
+});
+test("losing the Nano while estimating pauses and saves the mixed timer", async ({
+  page,
+}) => {
+  await page.click("#holdStart");
+  await page.clock.runFor(470000);
+  await page.click("#probe");
+  await page.clock.runFor(20000);
+  await expect(page.locator("#holdPhase")).toHaveText("Estimating");
+  const total = await page.textContent("#heldTime");
+  await page.locator("#loss").evaluate((e: HTMLButtonElement) => e.click());
+  await expect(page.locator("#holdPhase")).toHaveText("Paused");
+  await page.clock.runFor(30000);
+  await expect(page.locator("#heldTime")).toHaveText(total!);
+  await expect(page.locator("#holdSplit")).toContainText("estimated");
+});
+test("a goal reached during probe loss is labeled and never stops the Nano", async ({
+  page,
+}) => {
+  await page.fill("#holdHours", "0.25");
+  await page.click("#holdStart");
+  await page.clock.runFor(470000);
+  await page.click("#probe");
+  await page.clock.runFor(65000);
+  await expect(page.locator("#alarm")).toContainText("Probe offline");
+  await page.click("#dismiss");
+  await page.clock.runFor(900000);
+  await expect(page.locator("#alarm")).toContainText("estimated goal reached");
+  await expect(page.locator("#state")).toHaveText("Running");
+  await expect(page.locator("#holdTimeLabel")).toContainText(
+    "includes estimates",
+  );
+  await page.click("#dismiss");
+  await page.click("#stop");
+  await page.click("[data-page=logs]");
+  await expect(page.locator("#history")).toContainText("estimated");
 });

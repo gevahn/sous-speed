@@ -29,13 +29,27 @@ export function profile(modes: number[], bath: number, x: number) {
     v += modes[i] * Math.cos((harmonics[i] * Math.PI * x) / 2);
   return v;
 }
+// Exact first-mode response to a linearly changing bath over this interval.
+export function advanceWarmCore(
+  core: number,
+  from: number,
+  to: number,
+  seconds: number,
+  tau: number,
+) {
+  const dt = seconds / tau;
+  if (dt <= 0) return core;
+  return (
+    to + (core - from) * Math.exp(-dt) + (from - to) * (-Math.expm1(-dt) / dt)
+  );
+}
 // A cook joined in progress already has warm outer layers. Approximate the
 // remaining deficit with the slowest spatial mode, then integrate the measured
 // bath changes. Fit elapsed heating, not an invented insertion temperature.
-function warmFit(
+export function warmFit(
   history: Reading[],
   hint: number | undefined,
-  diffusivity: number,
+  diffusivity = alpha,
 ) {
   const rows = history.slice(-13),
     first = rows[0],
@@ -67,13 +81,14 @@ function warmFit(
     latestError = 0;
   for (let i = 1; i < rows.length; i++) {
     const a = rows[i - 1],
-      b = rows[i],
-      dt = (b.time - a.time) / tau;
-    const gain = dt > 0 ? -Math.expm1(-dt) / dt : 1;
-    const predicted =
-      b.bath +
-      (cores[i - 1] - a.bath) * Math.exp(-dt) +
-      (a.bath - b.bath) * gain;
+      b = rows[i];
+    const predicted = advanceWarmCore(
+      cores[i - 1],
+      a.bath,
+      b.bath,
+      b.time - a.time,
+      tau,
+    );
     latestError = Math.abs(predicted - cores[i]);
     sum += latestError ** 2;
   }

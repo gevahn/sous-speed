@@ -94,3 +94,79 @@ test("long cook rejects invalid targets, durations and recovery records", () => 
   expect(validCheckpoint({ ...initial(), sensor: 7 })).toBe(false);
   expect(validCheckpoint({ ...initial(), completed: true })).toBe(false);
 });
+function gap(h: HoldClock, now: number, bath = target, bathAt = now) {
+  return h.monitor({ now, bathAt, bath, coreAt: 0 }, true);
+}
+function anchor(h: HoldClock, time = 0, core = target) {
+  h.model.observe({
+    time,
+    bath: target,
+    locked: 3,
+    meatCount: 5,
+    t: [20, 10, 15, core, target],
+  });
+}
+test("a mixed 24-hour goal alerts once with the actual estimated share", () => {
+  const h = new HoldClock(
+    { ...initial(), verified: 23 * 3600000, reached: true },
+    0,
+  );
+  anchor(h);
+  const alerts = [];
+  for (let now = 0; now <= 3605000; now += 5000) {
+    for (const e of gap(h, now)) if (e.alarm) alerts.push(e.message);
+  }
+  expect(alerts).toHaveLength(2);
+  expect(alerts[0]).toContain("one minute");
+  expect(alerts[1]).toContain("01:00:00 modeled");
+  expect(h.data.verified).toBe(23 * 3600000);
+  expect(h.data.estimated).toBe(3605000);
+  expect(h.data.completed).toBe(true);
+  expect(validCheckpoint(h.data)).toBe(true);
+  expect(validCheckpoint({ ...h.data, estimated: -1 })).toBe(false);
+  expect(validCheckpoint({ ...h.data, estimated: NaN })).toBe(false);
+});
+test("a simulated warmup follows the last locked sensor and excludes out-of-band and stale bath time", () => {
+  const h = new HoldClock(initial(), 0);
+  anchor(h, 0, 30);
+  gap(h, 0);
+  expect(h.estimate).toBe(30);
+  gap(h, 5000);
+  expect(h.estimate).toBeGreaterThan(30);
+  expect(h.data.estimated).toBeUndefined();
+  expect(h.data.reached).toBe(false);
+  for (let now = 10000; now <= 14400000; now += 5000) gap(h, now);
+  expect(h.data.estimated).toBeGreaterThan(0);
+  const before = h.data.estimated;
+  gap(h, 14405000, target - 2);
+  expect(
+    gap(h, 14435000, target - 2).some(
+      (e) => e.alarm && e.message.includes("Bath"),
+    ),
+  ).toBe(true);
+  gap(h, 14455000, target, 14435000);
+  expect(h.data.estimated).toBe(before);
+  expect(h.data.verified).toBe(0);
+  expect(h.estimate).toBeUndefined();
+});
+test("model fits warming readings, flags a disagreement and never double counts a handoff", () => {
+  const h = new HoldClock(initial(), 0);
+  for (let s = 0; s <= 120; s += 15)
+    anchor(h, s, target - 25 * Math.exp(-s / 1800));
+  expect(h.model.fitted).toBe(true);
+  expect(h.model.tau).toBeCloseTo(1800, 1);
+  gap(h, 125000);
+  expect(h.estimate).toBeCloseTo(target - 25 * Math.exp(-125 / 1800), 3);
+  const live = (now: number) =>
+    h.monitor(
+      { now, bathAt: now, coreAt: now, bath: target, core: target },
+      false,
+    );
+  expect(
+    live(130000).some((e) => e.alarm && e.message.includes("differs")),
+  ).toBe(true);
+  expect(h.estimate).toBeUndefined();
+  live(135000);
+  expect(h.data.verified).toBe(5000);
+  expect(h.data.estimated).toBeUndefined();
+});
