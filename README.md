@@ -40,7 +40,7 @@ Choose **Connect probe** once after upgrading if Chrome reports missing predicti
 
 Automatic and long cooks request the final food temperature as the probe prediction target when unused. The app checks status after a write, keeps an existing external prediction, and continues to use its own locked core and controller. Keep the probe connected after Stop until restoration is confirmed. If the page closed or the probe disconnected, reconnect the original thermometer and use **Restore probe** if offered. Check the Combustion app if verification fails.
 
-An interrupted Bluetooth read gets one immediate retry on a connected link. After a disconnect, a countdown gives Bluetooth at least six seconds before reopening the selected probe. If automatic setup retries run out, tap **Retry this probe**. A fresh eight-sensor reading is required for control. Tip-only packets and repeated full sequences cannot extend the previous reading's lifetime. Inspect **distinct full samples** and **longest gap** in Calibration to evaluate the connection.
+An interrupted Bluetooth read gets one immediate retry on a connected link. After a disconnect, a six-second countdown runs before each automatic retry, including after repeated discovery failures. If automatic setup retries run out, tap **Retry this probe**. A fresh eight-sensor reading is required for control. Tip-only packets and repeated full sequences cannot extend the previous reading's lifetime. Inspect **distinct full samples** and **longest gap** in Calibration to evaluate the connection.
 
 ## Compare probe broadcasts and direct reads
 

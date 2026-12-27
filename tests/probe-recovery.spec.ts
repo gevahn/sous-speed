@@ -44,10 +44,14 @@ test.beforeEach(async ({ page }) => {
         this.connected = true;
         return this;
       },
-      getPrimaryService: async (id: string) => ({
-        getCharacteristic: async (c: string) =>
-          id.startsWith("6e40") ? (c.startsWith("6e400002") ? rx : tx) : data,
-      }),
+      getPrimaryService: async (id: string) => {
+        if (sessionStorage.failDiscovery && sessionStorage.opens.length <= 3)
+          throw new DOMException("Discovery failed", "NetworkError");
+        return {
+          getCharacteristic: async (c: string) =>
+            id.startsWith("6e40") ? (c.startsWith("6e400002") ? rx : tx) : data,
+        };
+      },
       disconnect() {
         this.connected = false;
         device.dispatchEvent(new Event("gattserverdisconnected"));
@@ -92,6 +96,21 @@ test("preparation survives link loss, retries without the picker and restores on
   await page.clock.runFor(4500);
   expect(await page.evaluate(() => sessionStorage.writes)).toMatch(/^\d+,0,$/);
   await expect(page.locator("#clearProbe")).toBeHidden();
+});
+test("repeated discovery failures each get a fixed six-second cooldown", async ({
+  page,
+}) => {
+  await page.evaluate(() => {
+    sessionStorage.failDiscovery = "1";
+    window.dispatchEvent(new Event("test-drop"));
+  });
+  for (let n = 1; n <= 3; n++) {
+    await page.clock.runFor(5500);
+    expect(await page.evaluate(() => sessionStorage.opens.length)).toBe(n);
+    await page.clock.runFor(550);
+    expect(await page.evaluate(() => sessionStorage.opens.length)).toBe(n + 1);
+  }
+  await expect(page.locator("#ps")).toHaveText("Online");
 });
 test("instant packets do not replace or refresh the last full reading", async ({
   page,

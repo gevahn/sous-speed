@@ -430,9 +430,10 @@ let lastFull: number | undefined;
 let instant = false;
 let prepared: number | undefined;
 let predictionBlocked = false;
+const probeCooldownMs = 6000;
 const released = new Map<string, number>();
 function markReleased(d?: BluetoothDevice) {
-  if (d) released.set(d.id, performance.now() + 6000);
+  if (d) released.set(d.id, performance.now() + probeCooldownMs);
 }
 function waitForProbe(until: number, why: string, go: () => void) {
   const tick = () => {
@@ -572,9 +573,8 @@ async function connect(
     input(id).disabled = true;
     badge(isProbe, "Retrying");
     if (isProbe) {
-      const next = probeReady ? 6000 : Math.max(6000, delay);
       waitForProbe(
-        performance.now() + next,
+        performance.now() + probeCooldownMs,
         probeReady
           ? "Lost the status stream"
           : "Disconnected during " + (stageLabel(probeStep) || "setup"),
@@ -582,7 +582,7 @@ async function connect(
           void connect(
             true,
             d,
-            Math.min(30000, next * 2),
+            probeCooldownMs,
             undefined,
             attempt === "notify" ? "notify" : "direct",
           ),
@@ -873,7 +873,7 @@ async function connect(
       badge(true, "Retrying");
       const next = attempt === "retry" ? "notify" : "retry";
       waitForProbe(
-        performance.now() + 6000,
+        performance.now() + probeCooldownMs,
         next === "retry"
           ? "Status read timed out · retrying"
           : "Direct reads timed out · trying notifications",
@@ -901,9 +901,9 @@ async function connect(
       disconnected = true;
       badge(true, "Retrying");
       waitForProbe(
-        performance.now() + 6000,
+        performance.now() + probeCooldownMs,
         stageLabel(probeStep) + " failed · retrying the same probe",
-        () => void connect(true, d, 6000, undefined, "direct", true),
+        () => void connect(true, d, probeCooldownMs, undefined, "direct", true),
       );
       return;
     }
@@ -933,7 +933,9 @@ async function connect(
         isProbe,
         String(e) +
           (retrying
-            ? " · retrying in " + delay / 1000 + " s"
+            ? " · retrying in " +
+              (isProbe ? probeCooldownMs : delay) / 1000 +
+              " s"
             : " · tap Connect to retry"),
       );
     show("info", String(e));
