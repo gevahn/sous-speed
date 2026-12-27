@@ -886,6 +886,8 @@ textarea {
   margin-bottom: 16px;
 }
 #instruments article {
+  display: flex;
+  flex-direction: column;
   min-width: 0;
   padding: 16px;
 }
@@ -895,8 +897,25 @@ textarea {
   font-variant-numeric: tabular-nums;
 }
 #instruments p {
+  flex: 1;
   margin: 2px 0 4px;
   max-width: 80%;
+}
+#instruments .probeDetails {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px 8px;
+  align-items: baseline;
+  align-content: start;
+  max-width: calc(100% - 36px);
+}
+#probeBattery {
+  font-size: 12px;
+  font-weight: 600;
+  color: #256443;
+}
+#probeBattery.low {
+  color: #a13215;
 }
 #instruments img {
   right: 2%;

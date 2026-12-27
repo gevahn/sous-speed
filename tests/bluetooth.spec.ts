@@ -163,6 +163,7 @@ for (const mode of [
             const seq = view.getUint32(4, true) + 1;
             view.setUint32(4, seq, true);
             setColdSpot(seq === 1 ? 800 : 820);
+            view.setUint8(22, seq > 1 ? 1 : 0);
             ch.dispatchEvent(new Event("characteristicvaluechanged"));
             return view;
           }
@@ -227,6 +228,7 @@ for (const mode of [
       await expect(page.locator("#ps")).toHaveText("Online");
       await page.clock.runFor(16500);
       await expect(page.locator("#ps")).toHaveText("Stale");
+      await expect(page.locator("#probeBattery")).toBeHidden();
       await expect(page.locator("#pProgress")).toContainText(
         "last reading repeated",
       );
@@ -237,7 +239,10 @@ for (const mode of [
       await expect(page.locator("#ps")).toHaveText("Online");
       await expect(page.locator("#core")).toHaveText("68.0°F");
       if (mode === "read") {
+        await expect(page.locator("#probeBattery")).toHaveText("Battery OK");
         await page.clock.runFor(2200);
+        await expect(page.locator("#probeBattery")).toHaveText("Battery low");
+        await expect(page.locator("#sensor")).toContainText("T2");
         await expect(page.locator("#core")).toHaveText("69.8°F");
         await page.click("#diagLink");
         await expect(page.locator("pre")).toContainText(

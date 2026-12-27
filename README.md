@@ -12,6 +12,8 @@ Sous Speed connects an Anova Nano and a Combustion Predictive Thermometer over W
 
 Close the Anova and Combustion apps. Tap **Connect cooker**, then **Connect probe** and choose the thermometer itself. Next time, use **Reconnect both devices** if Chrome offers it.
 
+The probe reports **Battery OK** or **Battery low** beside the core temperature. [Combustion’s Bluetooth protocol](https://github.com/combustion-inc/combustion-documentation/blob/main/probe_ble_specification.rst#battery-status-and-virtual-sensors) provides no percentage in the status packet. Charge the probe before a long cook even if it says OK.
+
 Check the Nano reading against its display. The °F/°C switch applies to both devices. **Manual** lets you set the bath temperature independently of the recipe.
 
 Before putting the probe in a bag or bath, [check what your probe generation supports](https://combustion.inc/products/predictive-thermometer). Insert it through the thickest part of the meat, clear of bone. The diagram highlights the coldest eligible sensor in blue. An air pocket can fool it. Tap the sensor nearest the center if the suggestion looks wrong. Once you lock it, the green ring stays on that sensor for the rest of the cook.

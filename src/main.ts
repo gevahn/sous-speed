@@ -131,6 +131,14 @@ function render() {
     ["core", core],
   ] as const)
     el(id).innerHTML = temp(v) + "<sup>" + unit() + "</sup>";
+  const battery = el("probeBattery");
+  const low = connected && Date.now() - last < 10000 ? latest?.low : undefined;
+  const label = low === undefined ? "" : low ? "Battery low" : "Battery OK";
+  if (battery.textContent !== label) {
+    battery.hidden = !label;
+    battery.classList.toggle("low", !!low);
+    battery.textContent = label;
+  }
   show("read", actual === undefined ? "—" : temp(actual) + unit());
   show("unit", control?.nano.unit == null ? "" : "· " + unit());
   show("state", since ? "Running" : ready ? "Idle" : "Standby");
@@ -230,9 +238,7 @@ function sample(b: Uint8Array) {
       "sensor",
       !usable
         ? tracker.reason
-        : p.low
-          ? "Low battery"
-          : (job?.locked === undefined ? "· T" : "Locked T") + (p.core + 1),
+        : (job?.locked === undefined ? "· T" : "Locked T") + (p.core + 1),
     );
     badge(true, p.mode ? "Check mode" : "Online");
   } catch {
