@@ -1,7 +1,7 @@
-import { steakRun, type Strategy } from "./src/sim/steakRun";
-import type { Options } from "./src/sim/revision2";
-import { measuredBath } from "./src/sim/measuredBath";
-import { fahrenheit as F } from "./src/temperature";
+import { steakRun, type Strategy } from "../src/sim/steakRun";
+import type { Options } from "../src/sim/revision2";
+import { measuredBath } from "../src/sim/measuredBath";
+import { fahrenheit as F } from "../src/temperature";
 import { writeFileSync, mkdirSync } from "node:fs";
 const lines = [
   "group,strategy,angle,offset,seed,alpha,lossScale,watts,capF,descentMin,holdMin,at129Min,at130Min,peakF,quarterInchPeakF,warning,goal",

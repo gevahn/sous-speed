@@ -3,8 +3,8 @@ import {
   benchLower,
   rampTarget,
   type Temperature,
-} from "./temperature";
-import type { panes } from "./panes";
+} from "../temperature";
+import type { panes } from "../ui/panes";
 const titles = [
   "Check the Nano display",
   "Check the probe in ice water",

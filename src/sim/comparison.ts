@@ -1,5 +1,5 @@
 import type { steakRun } from "./steakRun";
-import { plotSession } from "../chart";
+import { plotSession } from "../ui/chart";
 import { celsius, type Temperature } from "../temperature";
 import { measuredBath } from "./measuredBath";
 export function comparison(display: () => Temperature) {

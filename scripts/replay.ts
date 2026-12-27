@@ -1,10 +1,10 @@
 import { readFileSync } from "node:fs";
-import { coreIndex, CoreTracker } from "./src/control/core";
+import { coreIndex, CoreTracker } from "../src/control/core";
 import {
   estimate,
   sampleInterval,
   type Reading,
-} from "./src/control/Estimator";
+} from "../src/control/Estimator";
 if (!process.argv[2]) throw Error("Provide a Sous Speed session CSV path");
 const [header, ...lines] = readFileSync(process.argv[2], "utf8")
   .trim()

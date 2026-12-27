@@ -1,5 +1,5 @@
-import { simulate } from "./src/sim/revision2";
-import { writeFileSync } from "node:fs";
+import { simulate } from "../src/sim/revision2";
+import { mkdirSync, writeFileSync } from "node:fs";
 const stress = process.argv.includes("--stress");
 let variant = 0;
 const rows = [
@@ -34,8 +34,11 @@ for (const inch of [1, 1.5, 2])
               );
             }
           }
+mkdirSync("results/sweeps", { recursive: true });
 writeFileSync(
-  stress ? "results/regression-stress.csv" : "results/regression-clean.csv",
+  stress
+    ? "results/sweeps/regression-stress.csv"
+    : "results/sweeps/regression-clean.csv",
   rows.join("\n") + "\n",
 );
 for (const m of ["constant", "baseline", "planner"]) {

@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vitest";
-import { decode, encode, Frames } from "./protocol/cobs";
+import { decode, encode, Frames } from "./cobs";
 import {
   sensor,
   frame,
@@ -9,10 +9,10 @@ import {
   celsius,
   nanoFaults,
   value,
-} from "./protocol/nano";
-import { temperatures, probe } from "./protocol/probe";
-import { Supervisor } from "./control/Supervisor";
-import { NanoClient } from "./ble/NanoClient";
+} from "./nano";
+import { temperatures, probe } from "./probe";
+import { Supervisor } from "../control/Supervisor";
+import { NanoClient } from "../ble/NanoClient";
 const hex = (s: string) =>
   Uint8Array.from(s.split(" "), (x) => parseInt(x, 16));
 it("round trips block boundaries and random data", () => {

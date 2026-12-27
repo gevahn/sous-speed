@@ -4,14 +4,14 @@
   "scripts": {
     "test": "vitest run src",
     "dev": "vite",
-    "build": "tsc --noEmit && vite build && node offline.mjs",
-    "sweep": "tsx sweep.ts",
-    "replay": "tsx replay.ts",
-    "fit-bath": "tsx fit-bath.ts",
-    "measured": "tsx measured.ts",
-    "benchmark": "tsx steak.ts",
-    "faults": "tsx steak.ts --faults",
-    "stress": "tsx sweep.ts --stress"
+    "build": "tsc --noEmit && vite build && node scripts/offline.mjs",
+    "sweep": "tsx scripts/sweep.ts",
+    "replay": "tsx scripts/replay.ts",
+    "fit-bath": "tsx scripts/fit-bath.ts",
+    "measured": "tsx scripts/measured.ts",
+    "benchmark": "tsx scripts/steak.ts",
+    "faults": "tsx scripts/steak.ts --faults",
+    "stress": "tsx scripts/sweep.ts --stress"
   },
   "keywords": [],
   "author": "",

@@ -1,4 +1,4 @@
-import { temperature } from "./temperature";
+import { temperature } from "../temperature";
 type Point = [number, ...(number | undefined)[]];
 const points: Point[] = [];
 let forecast: Point[] = [];

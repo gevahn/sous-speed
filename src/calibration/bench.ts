@@ -3,10 +3,10 @@ import {
   benchLower,
   rampTarget,
   type Temperature,
-} from "./temperature";
+} from "../temperature";
 import type { BenchKind } from "./hardware";
-import { Override, type Supervisor } from "./control/Supervisor";
-import { Cmd, value } from "./protocol/nano";
+import { Override, type Supervisor } from "../control/Supervisor";
+import { Cmd, value } from "../protocol/nano";
 
 export async function testCooker(
   c: Supervisor,

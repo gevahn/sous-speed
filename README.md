@@ -54,6 +54,10 @@ Use **Copy summary** to share the comparison. Review raw logs for device IDs bef
 
 ## Development
 
+`src/main.ts` connects the interface (`ui/`), device communication (`ble/` and `protocol/`), hardware checks (`calibration/`), cooking logic (`control/`) and simulator (`sim/`). Unit tests sit beside the code they cover. Browser tests live in `tests/`.
+
+Build and analysis scripts live in `scripts/`. The `results/` folder contains [steak benchmarks](results/steak/), [parameter sweeps](results/sweeps/) and [historical runs](results/archive/).
+
 Use Node 22 and Chrome. Run `npm ci` and `npm run dev`, then open the localhost URL. Web Bluetooth requires localhost or HTTPS. Pushes to the default branch deploy to GitHub Pages.
 
 ```sh

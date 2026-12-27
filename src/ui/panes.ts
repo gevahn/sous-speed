@@ -1,8 +1,8 @@
 import { shareText } from "./share";
-import { duration } from "./control/longCook";
+import { duration } from "../control/longCook";
 import { plotSession, sessionPoints } from "./chart";
-import { temperature, celsius, type Temperature } from "./temperature";
-import { coolingAt, type Bath } from "./control/cooling";
+import { temperature, celsius, type Temperature } from "../temperature";
+import { coolingAt, type Bath } from "../control/cooling";
 export function panes(mock: boolean) {
   const key = "sous-speed:v2:" + (mock ? "demo" : "live");
   const warning = document.createElement("p");

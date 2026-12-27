@@ -1,6 +1,6 @@
-import type { panes } from "../panes";
+import type { panes } from "../ui/panes";
 import type { Temperature } from "../temperature";
-import { shareText } from "../share";
+import { shareText } from "../ui/share";
 import { ProbeStats } from "./probeStats";
 
 type Report = { summary: string; full: string };

@@ -1,5 +1,5 @@
-import { simulate, type Options } from "./src/sim/revision2";
-import { celsius, fahrenheit } from "./src/protocol/nano";
+import { simulate, type Options } from "../src/sim/revision2";
+import { celsius, fahrenheit } from "../src/protocol/nano";
 import { writeFileSync, mkdirSync } from "node:fs";
 const folder = "results/steak";
 mkdirSync(folder, { recursive: true });

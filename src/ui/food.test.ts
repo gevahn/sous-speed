@@ -1,9 +1,9 @@
 import { it, expect } from "vitest";
 import { cuts, choices } from "./food";
-import { tauFor } from "./control/Estimator";
-import { session, update } from "./control/feedback";
-import { cap, evenLimit } from "./control/Planner";
-import { celsius, fahrenheit } from "./temperature";
+import { tauFor } from "../control/Estimator";
+import { session, update } from "../control/feedback";
+import { cap, evenLimit } from "../control/Planner";
+import { celsius, fahrenheit } from "../temperature";
 
 it("keeps center doneness fixed as the slider moves", () => {
   for (const boost of [8, 10, 18]) {

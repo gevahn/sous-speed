@@ -15,7 +15,7 @@ import {
 import { tolerance } from "./control/longCook";
 import { Prediction } from "./ble/prediction";
 import { diagnostics } from "./ble/diagnostics";
-import { shareText } from "./share";
+import { shareText } from "./ui/share";
 import { probeAdvice, stageLabel } from "./ble/probeHelp";
 import { NanoClient } from "./ble/NanoClient";
 import { Override, Supervisor } from "./control/Supervisor";
@@ -28,8 +28,8 @@ import {
   validCheckpoint,
   type Checkpoint,
 } from "./control/longCook";
-import { longPanel } from "./longPanel";
-import { renderPreview } from "./previewPanel";
+import { longPanel } from "./ui/longPanel";
+import { renderPreview } from "./ui/previewPanel";
 import { measuredBath } from "./sim/measuredBath";
 import { simulator } from "./sim/devices";
 import { curve, coolingAt } from "./control/cooling";
@@ -41,12 +41,12 @@ import {
   type Phase,
 } from "./control/Planner";
 import { session, update, type Feedback } from "./control/feedback";
-import { plot, trajectory } from "./chart";
+import { plot, trajectory } from "./ui/chart";
 
-import { hardware, type BenchKind } from "./hardware";
-import { testCooker } from "./bench";
-import { panes } from "./panes";
-import { foodControls } from "./food";
+import { hardware, type BenchKind } from "./calibration/hardware";
+import { testCooker } from "./calibration/bench";
+import { panes } from "./ui/panes";
+import { foodControls } from "./ui/food";
 import { guard, slope, type Setup, type Point } from "./control/Controller";
 const el = (id: string) => document.getElementById(id)!;
 const input = (id: string) => el(id) as HTMLInputElement;

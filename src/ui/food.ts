@@ -1,4 +1,4 @@
-import { celsius, type Temperature } from "./temperature";
+import { celsius, type Temperature } from "../temperature";
 
 export type Cut = {
   id: string;

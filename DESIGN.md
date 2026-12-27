@@ -558,7 +558,7 @@ Enable automatic setpoints behind a clear Start confirmation.
 
 ## 14. Revision 1 results (historical)
 
-Run npx tsx sweep-v1.ts for the historical [864-case table](sweep-v1.csv). These are simulation results only. No physical validation has been reported.
+Run `npx tsx scripts/sweep-v1.ts` for the historical [864-case table](results/archive/sweep-v1.csv). These are simulation results only. No physical validation has been reported.
 
 | Slab thickness | Mean constant bath minutes | Mean feedback minutes | Max core °C | Max near-surface °C |
 | --- | ---: | ---: | ---: | ---: |
@@ -588,7 +588,7 @@ Fit acceptance requires 30 seconds, three in-meat channels, RMS error below 0.8�
 
 ### Simulation evidence
 
-Run npm run sweep for the [current comparisons](sweep.csv). The [initial exploration](sweep-unrestricted.csv) used unrestricted caps, a coarser pitch search and different stepping for the baseline. Eleven of its 324 planner runs exceeded the 1°F margin, all with one-inch slabs. That table is retained to expose failures. The comparison below uses the same step and fit checks in both feedback arms.
+This section describes the [historical comparison](results/archive/sweep.csv). Run `npm run sweep` for the [current baseline](results/sweeps/regression-clean.csv) or `npm run stress` for [impaired runs](results/sweeps/regression-stress.csv). The [initial exploration](results/archive/sweep-unrestricted.csv) used unrestricted caps, a coarser pitch search and different stepping for the baseline. Eleven of its 324 planner runs exceeded the 1°F margin, all with one-inch slabs. That table is retained to expose failures. The comparison below uses the same step and fit checks in both feedback arms.
 
 | Method | Mean minutes, 1 in | 1.5 in | 2 in | Overall mean | Highest center °C | Highest ¼ in °C | Core violations | Layer violations |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -608,7 +608,7 @@ Follow the plain-water guide in README.md. Record the container, fill, lid, slee
 
 ## 16. Fan-cooled steak benchmark
 
-This profile uses the planner, while Custom retains the slope baseline. Section 15 and sweep.csv are historical mixed-scenario comparisons from commit edc8518. The previous means combine normal and impaired runs and should not be used as cooking-time estimates.
+This profile uses the planner, while Custom retains the slope baseline. Section 15 and [sweep.csv](results/archive/sweep.csv) are historical mixed-scenario comparisons from commit edc8518. The previous means combine normal and impaired runs and should not be used as cooking-time estimates.
 
 ### Endpoint and assumptions
 

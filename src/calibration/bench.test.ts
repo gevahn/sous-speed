@@ -1,10 +1,10 @@
 import { it, expect, vi, afterEach } from "vitest";
 import { testCooker } from "./bench";
-import { temperature } from "./temperature";
-import { NanoClient } from "./ble/NanoClient";
-import { Supervisor } from "./control/Supervisor";
-import { Cmd, integer } from "./protocol/nano";
-import { simulator } from "./sim/devices";
+import { temperature } from "../temperature";
+import { NanoClient } from "../ble/NanoClient";
+import { Supervisor } from "../control/Supervisor";
+import { Cmd, integer } from "../protocol/nano";
+import { simulator } from "../sim/devices";
 
 afterEach(() => {
   vi.useRealTimers();

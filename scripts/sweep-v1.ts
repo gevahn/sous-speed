@@ -1,5 +1,5 @@
-import { run } from "./src/sim/slab";
-import { writeFileSync } from "node:fs";
+import { run } from "../src/sim/slab";
+import { mkdirSync, writeFileSync } from "node:fs";
 const rows = [
   "inches,startC,litres,coolingFmin,boostF,offCentre,gapSeconds,minutes,baselineMinutes,peakC,baselinePeakC,bandC,baselineBandC",
 ];
@@ -44,4 +44,5 @@ for (const d of [1, 1.5, 2])
           }
       }
 console.log({ worst, failed, meanMinutesSaved: gain / (rows.length - 1) });
-writeFileSync("sweep-v1.csv", rows.join("\n") + "\n");
+mkdirSync("results/archive", { recursive: true });
+writeFileSync("results/archive/sweep-v1.csv", rows.join("\n") + "\n");

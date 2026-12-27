@@ -1,5 +1,5 @@
-import { fanWatts, type PreviewInput, type PreviewResult } from "./sim/preview";
-import { celsius, type Temperature } from "./temperature";
+import { fanWatts, type PreviewInput, type PreviewResult } from "../sim/preview";
+import { celsius, type Temperature } from "../temperature";
 const node = (id: string) => document.getElementById(id)!;
 const set = (id: string, s: string) => (node(id).textContent = s);
 const cache = new Map<string, PreviewResult>();
@@ -160,7 +160,7 @@ export function renderPreview(input: PreviewInput | undefined, d: Temperature) {
     };
     try {
       const task = new Worker(
-        new URL("./sim/preview.worker.ts", import.meta.url),
+        new URL("../sim/preview.worker.ts", import.meta.url),
         { type: "module" },
       );
       worker = task;

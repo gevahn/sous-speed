@@ -4,9 +4,9 @@ import {
   validHold,
   type Checkpoint,
   type HoldClock,
-} from "./control/longCook";
-import { historyStats, pendingSamples } from "./control/probeHistory";
-import { celsius, type Temperature } from "./temperature";
+} from "../control/longCook";
+import { historyStats, pendingSamples } from "../control/probeHistory";
+import { celsius, type Temperature } from "../temperature";
 
 const field = (id: string) => document.getElementById(id) as HTMLInputElement;
 function text(id: string, v: string) {

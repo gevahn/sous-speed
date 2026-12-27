@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
-import { curve } from "./src/control/cooling";
-import { slope, type Point } from "./src/control/Controller";
-import { fahrenheit } from "./src/temperature";
+import { curve } from "../src/control/cooling";
+import { slope, type Point } from "../src/control/Controller";
+import { fahrenheit } from "../src/temperature";
 
 if (!process.argv[2]) throw Error("Provide a 10 L pot calibration CSV path");
 const [head, ...lines] = readFileSync(process.argv[2], "utf8")
