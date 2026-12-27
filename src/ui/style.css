@@ -922,6 +922,14 @@ textarea {
   font-weight: 600;
   color: #256443;
 }
+#probeSignal {
+  padding: 3px 7px;
+  font-weight: 600;
+  font-size: 12px;
+  color: #854000;
+  background: #ffebc4;
+  border-radius: 6px;
+}
 #probeBattery.low {
   color: #a13215;
 }

@@ -116,7 +116,23 @@ let stopping = false;
 let f = ui.get<string>("displayUnit", "F") !== "C",
   target = 55;
 let scale = temperature(f ? "F" : "C");
-const bt = diagnostics(ui, version, mock, () => scale);
+const bt = diagnostics(
+  ui,
+  version,
+  mock,
+  () => scale,
+  (low, rssi) => {
+    field("probeSignal").hidden = !low;
+    if (rssi !== undefined)
+      log(
+        (low ? "Probe signal low" : "Probe signal recovered") +
+          " · " +
+          rssi +
+          " dBm",
+      );
+    if (low && !dialog.open) navigator.vibrate?.(180);
+  },
+);
 const unit = () => scale.symbol;
 const temp = (v?: number) =>
   v === undefined ? "—" : scale.fromC(v).toFixed(1);
@@ -3220,6 +3236,7 @@ setInterval(() => {
       bt.demo(packet);
     }
   }
+  bt.expireSignal();
   if (connected && (!last || Date.now() - last > 10000)) {
     core = undefined;
     badge(true, instant ? "Tip only" : "Stale");

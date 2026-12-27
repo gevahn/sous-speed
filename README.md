@@ -52,6 +52,8 @@ Presets are cooking preferences. The app can’t verify pasteurization. [FoodSaf
 
 **Only the tip reads?** Tap **Prepare probe** to request a prediction target without starting the Nano. Wait for all eight sensors. Cooks set a prediction target if none exists. Stay connected after stopping until the app restores any prediction and power settings it changed. If Always On was already enabled, or you connected without cooking, tap **Standby in Charger** before storing the probe. Use **Restore probe** if prompted.
 
+**Probe signal low** appears after several weak broadcasts and clears when reception improves. It requires Chrome to expose Bluetooth signal strength. The alert leaves the cook running.
+
 **Readings keep dropping?** Open [Bluetooth diagnostics](https://darkcorners.dev/sous-speed/?diagnostics=1) in Calibration before connecting. Tap **Compare for 60 seconds** and try once in air and once in cooking position. Compare **distinct full samples** and **longest gap**. Broadcasts can repeat a measurement and never drive control. Chrome may require its experimental Web Platform features flag to receive them.
 
 Use **Copy summary** to share the comparison. Review raw logs for device IDs before sharing. Sessions and calibrations live in this browser. Export before clearing site data. CSV temperatures are in Celsius.

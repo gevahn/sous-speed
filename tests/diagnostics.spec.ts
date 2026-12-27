@@ -35,12 +35,13 @@ for (const mode of ["both", "stall", "unsupported"]) {
             mode === "unsupported"
               ? undefined
               : async ({ signal }: { signal: AbortSignal }) => {
+                  sessionStorage.scans = (sessionStorage.scans || "") + "1";
                   const timer = setInterval(
                     () =>
                       device.dispatchEvent(
                         Object.assign(new Event("advertisementreceived"), {
                           device,
-                          rssi: -56,
+                          rssi: Number(sessionStorage.dbm || -56),
                           manufacturerData: new Map([[0x09c7, data]]),
                         }),
                       ),
@@ -82,8 +83,21 @@ for (const mode of ["both", "stall", "unsupported"]) {
       } else await expect(page.locator("#readStats")).toContainText("advances");
       await page.click("#btEnd");
       await expect(page.locator("#btPhase")).toHaveText("Stopped");
-      if (mode !== "unsupported")
+      if (mode === "stall")
         expect(await page.evaluate(() => sessionStorage.scan)).toBe("stopped");
+      if (mode === "both") {
+        // Finish the comparison while the live alert keeps using the same scan.
+        expect(await page.evaluate(() => sessionStorage.scans)).toBe("1");
+        await page.evaluate(() => (sessionStorage.dbm = "-86"));
+        await page.clock.runFor(4000);
+        await expect(page.locator("#probeSignal")).toBeVisible();
+        await expect(page.locator("#ps")).toHaveText("Online");
+        await page.evaluate(() => (sessionStorage.dbm = "-65"));
+        await page.clock.runFor(4000);
+        await expect(page.locator("#probeSignal")).toBeHidden();
+        await page.click("#probe");
+        expect(await page.evaluate(() => sessionStorage.scan)).toBe("stopped");
+      }
       expect(await page.evaluate(() => document.body.scrollWidth)).toBe(320);
       await page.click("#btCopy");
       const summary = await page.evaluate(() => navigator.clipboard.readText());

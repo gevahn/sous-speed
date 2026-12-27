@@ -2,6 +2,7 @@ import type { panes } from "../ui/panes";
 import type { Temperature } from "../temperature";
 import { shareText } from "../ui/share";
 import { ProbeStats } from "./probeStats";
+import { ProbeSignal } from "./probeSignal";
 
 type Report = { summary: string; full: string };
 export function diagnostics(
@@ -9,7 +10,9 @@ export function diagnostics(
   version: string,
   mock: boolean,
   scale: () => Temperature,
+  signalChange: (low: boolean, rssi?: number) => void,
 ) {
+  const strength = new ProbeSignal(signalChange);
   const { field } = ui;
   const text = (id: string, value: string) => {
     if (field(id).textContent !== value) field(id).textContent = value;
@@ -109,7 +112,6 @@ export function diagnostics(
     if (!active && !armed) return;
     armed = false;
     clearInterval(timer);
-    abort?.abort();
     if (active) {
       paint();
       result = snapshot(reason);
@@ -124,6 +126,7 @@ export function diagnostics(
       );
     }
     active = undefined;
+    watch();
     text("btPhase", reason);
     field("btStart").hidden = false;
     field("btEnd").hidden = true;
@@ -136,52 +139,81 @@ export function diagnostics(
     lastSave = 0;
     startTime = new Date().toISOString();
     text("btPhase", mock ? "Simulation" : "Comparing");
-    abort = new AbortController();
-    const { signal } = abort;
-    const d = device;
-    if (mock) stats.watching = "Synthetic packets · no radio";
-    else if (!d?.watchAdvertisements)
-      stats.watching =
-        "Scan unavailable. Enable Experimental Web Platform features in Chrome and relaunch. Direct reads still work.";
-    else {
-      d.addEventListener(
-        "advertisementreceived",
-        (e) => {
-          if (signal.aborted || active !== stats || e.device.id !== d.id)
-            return;
-          stats.broadcast(elapsed(), e.manufacturerData?.get(0x09c7), e.rssi);
-        },
-        { signal },
-      );
-      void (async () => {
-        try {
-          await d.watchAdvertisements({ signal });
-          if (!signal.aborted) stats.watching = "Scanning";
-        } catch (e) {
-          if (!signal.aborted)
-            stats.watching =
-              "Scan failed · " +
-              (e instanceof DOMException ? e.name : "unavailable") +
-              ". Check Bluetooth permissions. Direct reads continue.";
-        }
-      })();
-    }
+    watch();
     paint();
     timer = window.setInterval(() => {
       if (elapsed() >= 60000) finish("Complete");
       else paint();
     }, 500);
   }
+  // One advertisement watch per selected probe. Diagnostics temporarily
+  // shares it, including during reconnection attempts.
+  let watching = "";
+  function stopWatch() {
+    abort?.abort();
+    abort = undefined;
+    strength.clear();
+  }
+  function watch() {
+    if (document.hidden || (!active && !up)) return stopWatch();
+    if (abort) {
+      if (active) active.watching = watching;
+      return;
+    }
+    const report = (message: string) => {
+      watching = message;
+      if (active) active.watching = message;
+    };
+    abort = new AbortController();
+    const { signal } = abort;
+    const d = device;
+    if (mock) report("Synthetic packets · no radio");
+    else if (!d?.watchAdvertisements)
+      report(
+        "Scan unavailable. Enable Experimental Web Platform features in Chrome and relaunch. Direct reads still work.",
+      );
+    else {
+      report("Starting scan");
+      d.addEventListener(
+        "advertisementreceived",
+        (e) => {
+          if (signal.aborted || e.device.id !== d.id) return;
+          if (up) strength.receive(performance.now(), e.rssi);
+          active?.broadcast(elapsed(), e.manufacturerData?.get(0x09c7), e.rssi);
+        },
+        { signal },
+      );
+      void (async () => {
+        try {
+          await d.watchAdvertisements({ signal });
+          if (!signal.aborted) report("Scanning");
+        } catch (e) {
+          if (!signal.aborted)
+            report(
+              "Scan failed · " +
+                (e instanceof DOMException ? e.name : "unavailable") +
+                ". Check Bluetooth permissions. Direct reads continue.",
+            );
+        }
+      })();
+    }
+  }
   function select(d: BluetoothDevice) {
     if (active && device && d.id !== device.id) finish("Probe changed");
+    if (device !== d) stopWatch();
     device = d;
     if (armed) begin();
+    else if (active) watch();
   }
   function link(ready: boolean) {
     up = ready;
     if (ready && armed) begin();
     active?.link(elapsed(), ready);
-    if (!ready) notifications = false;
+    if (!ready) {
+      notifications = false;
+      strength.clear();
+    }
+    watch();
   }
   function attempt(method: string) {
     notifications = method === "notify";
@@ -260,9 +292,14 @@ export function diagnostics(
   display();
   document.addEventListener("visibilitychange", () => {
     if (document.hidden && active) finish("Page hidden");
+    watch();
   });
-  window.addEventListener("pagehide", () => finish("Page closed"));
+  window.addEventListener("pagehide", () => {
+    finish("Page closed");
+    stopWatch();
+  });
   return {
+    expireSignal: () => strength.expire(performance.now()),
     select,
     stage: (name: string) => active?.stage(elapsed(), name),
     read,
