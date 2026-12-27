@@ -439,7 +439,7 @@ The Supervisor enforces these regardless of what the Planner asks for.
 | S3 | Cooker disconnected | Alarm at once, retry, and on reconnect write a safe setpoint first. Tell the user the bath may still be hot and to use the cooker's own controls |
 | S4 | Page hidden during BOOST or RIDE_DOWN | Try to set the setpoint to target immediately. Resume only when the user confirms |
 | S5 | Setpoint written | Read it back. After two mismatches, enter SAFE |
-| S6 | Setpoint changed on the cooker itself | Treat as manual override: pause control and ask |
+| S6 | Setpoint changed on the cooker itself | Pause control and ask, except for an in-band adjustment during a long cook (see below). |
 | S7 | Water low, water leak, motor stuck or over temperature | Send stop, then alarm |
 | S8 | Implausible reading: core jumps more than 5°F between readings, or probe reports not inserted | Reject isolated jumps. Reacquire after three consistent normal inserted samples spanning at least four seconds. Apply S2 after 30 s without valid data |
 | S9 | BOOST lasts longer than a limit (default 90 min) | Set the setpoint to target and alert |
@@ -653,7 +653,7 @@ Check lag only against a verified lower setpoint matching the plan. Wait at leas
 
 ## Long cooks during a probe outage
 
-A long cook holds a constant Nano setpoint. If the probe disconnects or the last packet reaches ten seconds of age, the timer switches to a core estimate. The estimate starts from the last accepted reading on the locked sensor and follows each live bath measurement using the dominant thermal mode from the warm-start estimator. Only real probe readings train the model. Until a fit passes the quality checks, the model assumes a 2-inch beef slab. Bone, shape, placement and long gaps can all affect accuracy.
+A long cook starts with a constant Nano setpoint. A manual adjustment within ±1°F of the original goal and at or below 180°F leaves monitoring active. Use the same limits for attachment and resume. Log the new setting and leave it on the Nano. Keep the original target for measured and estimated timing, backfill and alerts. Larger changes pause monitoring. If the probe disconnects or the last packet reaches ten seconds of age, the timer switches to a core estimate. The estimate starts from the last accepted reading on the locked sensor and follows each live bath measurement using the dominant thermal mode from the warm-start estimator. Only real probe readings train the model. Until a fit passes the quality checks, the model assumes a 2-inch beef slab. Bone, shape, placement and long gaps can all affect accuracy.
 
 The clock keeps separate measured and estimated counters. Both require the core and live bath within ±1°F of target at the interval boundaries. Switching sources starts a new interval. The combined total triggers the goal alert once, including the estimated portion when present. The Nano keeps holding. During model use, save each valid Nano interval with its original predictions and whether it counted. On reconnect, align consecutive probe records by session, sequence and sample period. Only the overlap with recorded bath intervals can replace estimated credit. Count the overlap as measured when both the locked core and the bath were in range at their respective endpoints. Preserve estimates without coverage. Reevaluate the goal after each batch and notify on crossings in either direction.
 

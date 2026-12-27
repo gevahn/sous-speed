@@ -26,6 +26,7 @@ import { Cmd, nanoFaults, value } from "./protocol/nano";
 import { celsius, fahrenheit, temperature } from "./temperature";
 import {
   HoldClock,
+  holdSetpointOK,
   totalTime,
   validCheckpoint,
   type Checkpoint,
@@ -367,14 +368,35 @@ async function poll() {
     step = "setpoint";
     const t = await n.target();
     if (c !== control || busy || stopping) return;
-    if (actual !== undefined && Math.abs(t - actual) > 0.04) {
-      override();
-      show(
-        "info",
-        "Setpoint changed on the Nano. Review before applying a new target.",
-      );
-    }
+    const previous = actual;
     actual = t;
+    if (previous !== undefined && Math.abs(t - previous) > 0.04) {
+      const hold = job?.hold?.data;
+      if (hold && holdSetpointOK(hold.target, t)) {
+        holdEvent(
+          hold,
+          "Nano adjusted to " +
+            scale.format(t) +
+            ". Timing against " +
+            scale.format(hold.target) +
+            ".",
+        );
+      } else {
+        const note = hold
+          ? "Nano setpoint " +
+            scale.format(t) +
+            " is outside the allowed range for " +
+            scale.format(hold.target) +
+            "."
+          : undefined;
+        override(note);
+        show(
+          "info",
+          note ??
+            "Setpoint changed on the Nano. Review before applying a new target.",
+        );
+      }
+    }
 
     motor = r.motor;
     if (r.motor !== undefined) {
@@ -2725,12 +2747,7 @@ function tickHold(clock: HoldClock, now: number) {
   }
   // Wait for the first post-start poll before crediting time.
   if (bathAt <= job!.lastWrite) return;
-  if (
-    !motor ||
-    motor < 0 ||
-    actual === undefined ||
-    Math.abs(actual - c.target) > 0.101
-  ) {
+  if (!motor || motor < 0 || !holdSetpointOK(c.target, actual)) {
     pauseFlow("Check motor and bath setpoint", false);
     return;
   }
@@ -2789,10 +2806,12 @@ function startLong() {
   if (
     !mock &&
     !confirm(
-      (running ? "Monitor the running Nano" : "Start the Nano") +
-        " at " +
+      (running
+        ? "Monitor the running Nano at " + scale.format(actual!)
+        : "Start the Nano at " + scale.format(t)) +
+        ". Use " +
         scale.format(t) +
-        " for " +
+        " as the goal for " +
         hours +
         " hours on T" +
         (pin + 1) +

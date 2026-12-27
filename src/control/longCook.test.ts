@@ -1,6 +1,7 @@
 import { test, expect } from "vitest";
 import {
   HoldClock,
+  holdSetpointOK,
   validCheckpoint,
   duration,
   validHold,
@@ -9,6 +10,14 @@ import {
 } from "./longCook";
 import { celsius } from "../temperature";
 const target = celsius(155);
+test("long-cook trims use the original band in either unit and respect the heater cap", () => {
+  for (const f of [154, 154.5, 155, 155.5, 156])
+    expect(holdSetpointOK(target, celsius(f))).toBe(true);
+  for (const t of [undefined, NaN, Infinity, celsius(153.9), celsius(156.1)])
+    expect(holdSetpointOK(target, t)).toBe(false);
+  expect(holdSetpointOK(68, 68.5)).toBe(true);
+  expect(holdSetpointOK(celsius(180), celsius(180.5))).toBe(false);
+});
 function initial(): Checkpoint {
   return {
     target,

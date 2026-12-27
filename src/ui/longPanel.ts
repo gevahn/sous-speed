@@ -1,5 +1,6 @@
 import {
   duration,
+  holdSetpointOK,
   totalTime,
   tolerance,
   validHold,
@@ -127,7 +128,8 @@ export function longPanel() {
           " · Goal " +
           hours +
           " h at " +
-          fmt(t),
+          fmt(t) +
+          (i.actual === undefined ? "" : " · Nano set to " + fmt(i.actual)),
       );
       const h = c.history,
         count = h?.samples.length ?? 0;
@@ -210,11 +212,14 @@ export function longPanel() {
               ? "Waiting for motor status."
               : paused && !i.running
                 ? "Nano is idle. Inspect the interruption before restarting at the cooker."
-                : i.running &&
-                    (i.actual === undefined || Math.abs(i.actual - t) > 0.101)
+                : i.running && !holdSetpointOK(t, i.actual)
                   ? "Running at " +
                     fmt(i.actual) +
-                    ". Match the target on the Nano or stop it first."
+                    ". Set the Nano between " +
+                    fmt(t - tolerance) +
+                    " and " +
+                    fmt(Math.min(t + tolerance, celsius(180))) +
+                    " to monitor."
                   : "";
     field("holdStart").disabled = !!reason || i.busy;
     text(
@@ -244,7 +249,7 @@ export function longPanel() {
                 fmt(i.core) +
                 ". " +
                 (i.running
-                  ? "No heater changes."
+                  ? "Nano stays at " + fmt(i.actual) + "."
                   : "Check that the Nano timer is cleared.")),
     );
     return !reason && !i.busy;

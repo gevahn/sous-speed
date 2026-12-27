@@ -478,3 +478,134 @@ test("setup retries once and offers the selected probe without a second picker",
   await expect(page.locator("#ps")).toHaveText("Online");
   await expect(page.locator("#retryProbe")).toBeHidden();
 });
+test("a physical Nano trim keeps T3 timing at the original goal without a heater write", async ({
+  page,
+}) => {
+  await page.clock.install();
+  await page.setViewportSize({ width: 375, height: 812 });
+  const bath = [...integer(1555), 16, 1, 24, 0],
+    motor = [...integer(158), 16, 2, 24, 7];
+  await page.addInitScript(
+    (replies: Record<number, number[]>) => {
+      const rx = Object.assign(new EventTarget(), {
+        value: new DataView(new ArrayBuffer(0)),
+        startNotifications: async () => {},
+      });
+      const tx = {
+        writeValueWithResponse: async (bytes: Uint8Array) => {
+          const cmd = bytes[2];
+          if (![4, 5, 7].includes(cmd)) {
+            sessionStorage.unexpected = String(cmd);
+            throw Error("Unexpected heater command");
+          }
+          rx.value = new DataView(
+            Uint8Array.from(
+              replies[cmd === 4 ? Number(sessionStorage.dial || 1550) : cmd],
+            ).buffer,
+          );
+          rx.dispatchEvent(new Event("characteristicvaluechanged"));
+        },
+      };
+      const status = Object.assign(new EventTarget(), {
+        properties: { read: true },
+        readValue: async () => {
+          const b = new DataView(new ArrayBuffer(30));
+          b.setUint32(4, ++seq, true);
+          b.setUint8(23, 2);
+          let packed = 0n;
+          for (let i = 0; i < 8; i++) packed |= 1766n << BigInt(i * 13);
+          for (let i = 8; i < 21; i++) {
+            b.setUint8(i, Number(packed & 255n));
+            packed >>= 8n;
+          }
+          return b;
+        },
+      });
+      let seq = 0;
+      Object.defineProperty(navigator, "bluetooth", {
+        value: {
+          requestDevice: async ({ optionalServices }: RequestDeviceOptions) => {
+            const nano = String(optionalServices?.[0]).startsWith("0e14");
+            const channel = async (id: string) =>
+              !nano
+                ? status
+                : id.startsWith("0e140001")
+                  ? tx
+                  : id.startsWith("0e140002")
+                    ? rx
+                    : Object.assign(new EventTarget(), {
+                        startNotifications: async () => {},
+                      });
+            return Object.assign(new EventTarget(), {
+              id: nano ? "nano" : "probe",
+              gatt: {
+                connect: async () => ({
+                  getPrimaryService: async () => ({
+                    getCharacteristic: channel,
+                  }),
+                }),
+              },
+            });
+          },
+        },
+      });
+    },
+    Object.fromEntries([
+      [7, [...frame(Cmd.Units, integer(1))]],
+      [
+        5,
+        [
+          ...frame(Cmd.Sensors, [
+            10,
+            bath.length,
+            ...bath,
+            10,
+            motor.length,
+            ...motor,
+          ]),
+        ],
+      ],
+      ...[1550, 1555, 1560, 1565].map((t) => [
+        t,
+        [...frame(Cmd.Target, integer(t))],
+      ]),
+    ]),
+  );
+  await page.goto("/");
+  await page.click("[data-page=cook]");
+  await page.click("#longMode");
+  await page.click("#nano");
+  await page.click("#probe");
+  await page.selectOption("#holdSensor", "2");
+  page.on("dialog", (d) => d.accept());
+  await page.click("#holdStart");
+  await page.clock.runFor(16000);
+  const before = await page.innerText("#heldTime");
+  expect(before).not.toBe("00:00:00");
+  async function dial(t: number) {
+    await page.evaluate((v) => (sessionStorage.dial = String(v)), t);
+    await page.clock.runFor(11000);
+  }
+  await dial(1555);
+  await expect(page.locator("#holdTotal")).toContainText(
+    "24 h at 155.0°F · Nano set to 155.5°F",
+  );
+  await expect(page.locator("#holdPin")).toHaveText("Locked T3");
+  await expect(page.locator("#heldTime")).not.toHaveText(before);
+  await expect(page.locator("#holdEvents")).toContainText(
+    "Nano adjusted to 155.5°F",
+  );
+  await dial(1560);
+  await expect(page.locator("#holdPhase")).toHaveText("Monitoring");
+  await expect(page.locator("dialog")).not.toBeVisible();
+  await dial(1565);
+  await expect(page.locator("#holdPhase")).toHaveText("Paused");
+  await page.click("#dismiss");
+  await expect(page.locator("#holdStart")).toBeDisabled();
+  await dial(1555);
+  await expect(page.locator("#holdStart")).toBeEnabled();
+  await page.click("#holdStart");
+  await page.clock.runFor(11000);
+  await expect(page.locator("#holdPhase")).toHaveText("Monitoring");
+  expect(await page.evaluate(() => sessionStorage.unexpected)).toBeUndefined();
+});

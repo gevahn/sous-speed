@@ -3,6 +3,16 @@ import type { ProbeHistory } from "./probeHistory";
 import { celsius } from "../temperature";
 
 export const tolerance = 1 / 1.8;
+// A dial adjustment changes the heater only. Compare each new setting
+// with the original cook goal so successive nudges cannot move the band.
+export function holdSetpointOK(target: number, setting: number | undefined) {
+  return (
+    setting !== undefined &&
+    Number.isFinite(setting) &&
+    setting <= celsius(180) + 1e-9 &&
+    Math.abs(setting - target) <= tolerance + 1e-9
+  );
+}
 export function validHold(target: number, hours: number) {
   return (
     Number.isFinite(target) &&
