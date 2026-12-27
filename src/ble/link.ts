@@ -40,7 +40,11 @@ async function service(
   const server = await timed("Bluetooth connection", device.gatt!.connect());
   signal?.throwIfAborted();
   progress("Finding service");
-  return timed("Service discovery", server.getPrimaryService(id));
+  return timed(
+    "Service discovery",
+    server.getPrimaryService(id),
+    id === probe(0) ? 5000 : undefined,
+  );
 }
 function bytes(view: DataView) {
   return new Uint8Array(view.buffer, view.byteOffset, view.byteLength);

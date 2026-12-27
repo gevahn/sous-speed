@@ -45,6 +45,8 @@ test.beforeEach(async ({ page }) => {
         return this;
       },
       getPrimaryService: async (id: string) => {
+        if (sessionStorage.stall && sessionStorage.opens.length === 2)
+          return new Promise(() => {});
         if (sessionStorage.failDiscovery && sessionStorage.opens.length <= 3)
           throw new DOMException("Discovery failed", "NetworkError");
         return {
@@ -111,6 +113,23 @@ test("repeated discovery failures each get a fixed six-second cooldown", async (
     expect(await page.evaluate(() => sessionStorage.opens.length)).toBe(n + 1);
   }
   await expect(page.locator("#ps")).toHaveText("Online");
+});
+test("stalled probe service discovery expires after five seconds before a six-second retry", async ({
+  page,
+}) => {
+  await page.evaluate(() => {
+    sessionStorage.stall = "1";
+    window.dispatchEvent(new Event("test-drop"));
+  });
+  await page.clock.runFor(10600);
+  await expect(page.locator("#pProgress")).toContainText("Finding service");
+  await page.clock.runFor(800);
+  await expect(page.locator("#ps")).toHaveText("Retrying");
+  await page.clock.runFor(5100);
+  expect(await page.evaluate(() => sessionStorage.opens.length)).toBe(2);
+  await page.clock.runFor(1000);
+  await expect(page.locator("#ps")).toHaveText("Online");
+  expect(await page.evaluate(() => sessionStorage.opens.length)).toBe(3);
 });
 test("instant packets do not replace or refresh the last full reading", async ({
   page,
