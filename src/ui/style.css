@@ -1234,6 +1234,18 @@ html {
   color: white;
   background: #1a6749;
 }
+.holdComparison {
+  padding: 12px;
+  border: 1px solid var(--edge);
+  border-radius: 12px;
+  margin: 10px 0;
+  font-size: 14px;
+  line-height: 1.5;
+}
+.holdComparison summary { cursor: pointer; font-weight: 600; }
+.holdComparison canvas { width:100%; height:164px; }
+.holdComparison b {color:#267eac}
+.holdComparison em {color:#b5371b; font-style:normal; font-weight:600}
 #holdStatus {
   font-weight: 600;
   color: #774123;

@@ -59,11 +59,12 @@ export function plotSession(
   rows: Point[],
   f: boolean,
   gap = 7500,
+  zoom = false,
 ) {
   if (!rows.length) return;
   const start = rows[0][0],
     span = Math.max(1000, rows[rows.length - 1][0] - start);
-  draw(target, rows, f, start + span, span, 0, true, gap);
+  draw(target, rows, f, start + span, span, 0, true, gap, zoom);
 }
 
 function draw(
@@ -75,6 +76,7 @@ function draw(
   future: number,
   history = false,
   gap = 7500,
+  zoom = false,
 ) {
   const ctx = canvas.getContext("2d")!;
   const minutes = span / 60000;
@@ -91,9 +93,18 @@ function draw(
   }
   const populated = low !== Infinity;
   if (!history) document.getElementById("empty")!.hidden = populated;
-  const min = populated ? Math.floor((low - 3) / 5) * 5 : f ? 40 : 10;
-  const step =
-    Math.ceil(((populated ? high + 3 : f ? 160 : 70) - min) / 20) * 5;
+  // Model errors near equilibrium can be much smaller than a degree.
+  const close = zoom && populated && high - low < 12;
+  const min = close
+    ? Math.floor((low - 0.25) * 2) / 2
+    : populated
+      ? Math.floor((low - 3) / 5) * 5
+      : f
+        ? 40
+        : 10;
+  const step = close
+    ? Math.ceil((high + 0.25 - min) / 2) / 2
+    : Math.ceil(((populated ? high + 3 : f ? 160 : 70) - min) / 20) * 5;
   const w = canvas.clientWidth,
     h = canvas.clientHeight,
     d = devicePixelRatio;

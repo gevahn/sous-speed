@@ -6,6 +6,7 @@ import {
   type Checkpoint,
   type HoldClock,
 } from "../control/longCook";
+import { renderComparison } from "./holdComparison";
 import { historyStats, pendingSamples } from "../control/probeHistory";
 import { celsius, type Temperature } from "../temperature";
 
@@ -157,10 +158,11 @@ export function longPanel() {
                 : ""),
           );
         if (h.missing) parts.push(h.missing + " no longer on the probe.");
-        if (parts.length)
-          parts.push("Recovered readings do not add verified time.");
+        if (count && !h.samples.some((s) => s.credited !== undefined))
+          parts.push("No matching bath intervals. Timer unchanged.");
       }
       text("holdRecovered", parts.join(" "));
+      renderComparison("holdComparison", c, d);
       field("holdExport").hidden = !count;
       const events = field("holdEvents");
       if (

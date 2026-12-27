@@ -65,6 +65,7 @@ export function panes(mock: boolean) {
 <div class="holdMeter"><span id="holdTimeLabel">Verified time at temperature</span><b id="heldTime"></b><div id="holdSplit"></div><progress id="heldBar" max="1" value="0"></progress><div id="holdRemaining"></div></div>
 <p id="holdTotal"></p>
 <p id="holdRecovered" role="status"></p>
+<details id="holdComparison" class="holdComparison" hidden></details>
 <button id="holdExport" hidden>Recovered readings CSV</button>
 </div>
 <p id="holdRules"></p>
@@ -177,7 +178,7 @@ export function panes(mock: boolean) {
 <button id="heat" aria-describedby="fit"></button><button id="abort" hidden>Cancel calibration and stop</button>
 </div><div id="pots"></div>
 </article>
-<article class="pane" id="logs" hidden><div class="row">Session logs</div><p>Stored on this device. CSV temperatures are in °C. Simulation and Bluetooth histories are separate.</p><button id="pastRecovery" hidden>Latest recovered probe readings · CSV</button><div id="history"></div></article>`,
+<article class="pane" id="logs" hidden><div class="row">Session logs</div><p>Stored on this device. CSV temperatures are in °C. Simulation and Bluetooth histories are separate.</p><details id="pastComparison" class="holdComparison" hidden></details><button id="pastRecovery" hidden>Latest recovered probe readings · CSV</button><div id="history"></div></article>`,
   );
   const field = (id: string) => document.getElementById(id) as HTMLInputElement;
   field("probeDots").innerHTML = Array.from(

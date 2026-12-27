@@ -26,9 +26,11 @@ import { Cmd, nanoFaults, value } from "./protocol/nano";
 import { celsius, fahrenheit, temperature } from "./temperature";
 import {
   HoldClock,
+  totalTime,
   validCheckpoint,
   type Checkpoint,
 } from "./control/longCook";
+import { renderComparison } from "./ui/holdComparison";
 import { longPanel } from "./ui/longPanel";
 import { renderPreview } from "./ui/previewPanel";
 import { measuredBath } from "./sim/measuredBath";
@@ -590,15 +592,20 @@ function manageProbe(d: BluetoothDevice, signal: AbortSignal) {
         Math.min(gap.first + 59, gap.last),
       );
       if (!current()) return;
-      appendHistory(h, samples);
+      const wasComplete = c.completed;
+      const oldTotal = totalTime(c);
+      const reached = c.reached;
+      appendHistory(h, samples, c);
+      const goalChanged = wasComplete !== c.completed;
+      const seconds = Math.round((totalTime(c) - oldTotal) / 1000);
       failures = 0;
       h.retry = false;
       const excursion =
-        c.reached &&
+        reached &&
         samples.some(
           (x) => Math.abs(x.t[c.sensor] - c.target) > tolerance + 1e-9,
         );
-      if (excursion || !h.pending.length) {
+      if (goalChanged || excursion || !h.pending.length) {
         const note =
           "Recovered " +
           h.samples.length +
@@ -606,8 +613,20 @@ function manageProbe(d: BluetoothDevice, signal: AbortSignal) {
           (excursion
             ? "Locked sensor outside target band during a gap. Check the cook. "
             : "") +
-          "Recovered readings do not add verified time.";
-        holdEvent(c, note, excursion);
+          (seconds
+            ? "Timer corrected by " +
+              (seconds > 0 ? "+" : "") +
+              seconds +
+              " s for this batch. "
+            : "") +
+          (goalChanged
+            ? c.completed
+              ? c.estimated
+                ? "Goal reached including estimates. "
+                : "Measured goal reached. "
+              : "Corrected time is below goal. "
+            : "");
+        holdEvent(c, note, excursion || goalChanged);
       } else ui.save("long", c);
     } catch (e) {
       if (!current()) return;
@@ -1265,6 +1284,7 @@ for (const id of ["f", "c"])
     scale = temperature(f ? "F" : "C");
     ui.save("displayUnit", scale.unit);
     ui.setScale(scale);
+    showArchivedHistory();
     redrawComparison?.();
     edit();
     render();
@@ -1509,6 +1529,7 @@ function showArchivedHistory() {
     validHistory(c.history) &&
     c.history.samples.length;
   field("pastRecovery").hidden = !available;
+  renderComparison("pastComparison", available ? c : undefined, scale);
   field("pastRecovery").onclick = () => {
     if (available) exportHistory(c);
   };
@@ -1528,7 +1549,13 @@ function endSession(reason: string) {
   if (job?.hold || interrupted) {
     const c = job?.hold?.data ?? interrupted;
     if (c?.history?.samples.length) {
-      ui.save("latestProbeHistory", { ...c, nano: "", probe: "", events: [] });
+      ui.save("latestProbeHistory", {
+        ...c,
+        history: { ...c.history, trace: undefined },
+        nano: "",
+        probe: "",
+        events: [],
+      });
       showArchivedHistory();
     }
     ui.save("long", null);

@@ -70,6 +70,7 @@ type Sample = {
 export class HoldClock {
   readonly model = new HoldProjection();
   estimate?: number;
+  private modeledPoint?: [number, number, number];
   private offlineAt = 0;
   private invalidAt?: number;
   invalidFor(now: number, invalid: boolean) {
@@ -92,6 +93,7 @@ export class HoldClock {
   }
   breakInterval(now: number) {
     this.previous = undefined;
+    this.modeledPoint = undefined;
     this.after = now;
     this.status = "Monitoring interrupted";
   }
@@ -127,7 +129,31 @@ export class HoldClock {
               "Probe offline for one minute. Core is estimated. Check the bag and probe. Bath monitoring continues.",
           });
         }
+        const before = this.data.estimated ?? 0;
         const e = this.sample({ ...input, core, coreAt: bathAt }, true);
+        // Keep the actual prediction made at each Nano poll, including warmup
+        // intervals that did not count. A later fit must not rewrite history.
+        const h = this.data.history;
+        if (h && !h.warning && bathAt >= this.after) {
+          const p = this.modeledPoint;
+          if (
+            p &&
+            bathAt > p[0] &&
+            bathAt - p[0] <= 15000 &&
+            p[0] >= (h.trace?.at(-1)?.[1] ?? 0)
+          ) {
+            (h.trace ??= []).push([
+              p[0],
+              bathAt,
+              p[1],
+              bath,
+              p[2],
+              core,
+              (this.data.estimated ?? 0) > before,
+            ]);
+          }
+          this.modeledPoint = [bathAt, bath, core];
+        }
         if (e) events.push(e);
         return events;
       }
