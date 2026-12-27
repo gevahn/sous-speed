@@ -710,6 +710,14 @@ textarea {
   color: #8b331d;
   overflow-wrap: anywhere;
 }
+#powerNote.verified {
+  color: #256443;
+  font-weight: 600;
+}
+#powerAction {
+  font-size: 13px;
+  padding: 6px 10px;
+}
 #diagLink {
   background: none;
   color: #31544b;

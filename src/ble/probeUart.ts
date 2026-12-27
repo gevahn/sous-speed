@@ -12,7 +12,7 @@ function crc(bytes: Uint8Array) {
   }
   return v;
 }
-export function command(code: 4 | 5, payload: number[]) {
+export function command(code: 4 | 5 | 9, payload: number[]) {
   const body = new Uint8Array([code, payload.length, ...payload]);
   const sum = crc(body);
   return new Uint8Array([202, 254, sum & 255, sum >> 8, ...body]);
@@ -119,6 +119,16 @@ export class ProbeUart {
     } finally {
       this.receive = undefined;
     }
+  }
+  async setPower(alwaysOn: boolean, beforeWrite: () => boolean) {
+    const rx = await this.prepare();
+    this.signal.throwIfAborted();
+    if (!beforeWrite()) return false;
+    return this.exchange(
+      rx,
+      command(9, [Number(alwaysOn)]),
+      (b) => b.length === 0,
+    );
   }
   async readLogs(start: number, end: number) {
     if (

@@ -13,6 +13,7 @@ import {
   validHistory,
 } from "./control/probeHistory";
 import { tolerance } from "./control/longCook";
+import { ProbePower, type PowerState } from "./ble/probePower";
 import { Prediction } from "./ble/prediction";
 import { diagnostics } from "./ble/diagnostics";
 import { shareText } from "./ui/share";
@@ -171,6 +172,7 @@ function render() {
         control.fault
       ),
   );
+  renderPower();
   const prep = field("prepProbe");
   const canPrepare = connected && !mock && !job && !guide.inProgress();
   prep.hidden =
@@ -438,6 +440,36 @@ field("reconnect").onclick = () => {
   void connect(false, n, 1000, undefined, "direct", true);
   void connect(true, p, 1000, undefined, "direct", true);
 };
+let power: ProbePower | undefined;
+function setupPower(id: string) {
+  const key = "probePower:" + id;
+  const saved = ui.get<PowerState>(key, "none");
+  return new ProbePower(
+    id,
+    saved === "owned" || saved === "restore" ? saved : "none",
+    (state) => ui.save(key, state),
+    (text, verified) => {
+      if (probeId !== id) return;
+      const label = field("powerNote");
+      if (label.textContent !== text) {
+        show("powerNote", text);
+        if (text) log("Power · " + text);
+      }
+      label.classList.toggle("verified", verified);
+      renderPower();
+    },
+  );
+}
+function renderPower() {
+  const action = power?.action;
+  const button = field("powerAction");
+  button.hidden = !connected || !action || !!job || !!interrupted || !!since;
+  if (action && button.textContent !== action) show("powerAction", action);
+}
+field("powerAction").onclick = () => {
+  if (connected && !job && !interrupted && !since && power?.action)
+    power.toggle();
+};
 let lastProbeFrame: Uint8Array | undefined;
 let lastFull: number | undefined;
 let instant = false;
@@ -482,6 +514,10 @@ function desiredPrediction() {
 // A stalled optional history request must not force repeated GATT reconnects.
 const historyCooldown = new WeakMap<Checkpoint, number>();
 function manageProbe(d: BluetoothDevice, signal: AbortSignal) {
+  if (power?.id !== d.id) power = setupPower(d.id);
+  const mode = power;
+  mode.reconnect();
+  signal.addEventListener("abort", () => mode.disconnect(), { once: true });
   const manager = new Prediction(
     d,
     signal,
@@ -505,6 +541,11 @@ function manageProbe(d: BluetoothDevice, signal: AbortSignal) {
       job?.hold?.breakInterval(time);
       ui.save("long", c);
     }
+    if (job && !job.cal) mode.ensureOn();
+    // A wet probe can go to sleep as soon as standby is restored.
+    // Give the prediction clear command a chance to finish first.
+    if (!mode.restoring || desiredPrediction() !== 0 || !ownedPrediction(d.id))
+      await mode.status(b, manager, signal);
     await manager.status(b);
     const current = () =>
       !signal.aborted && c === (job?.hold?.data ?? interrupted);
@@ -565,6 +606,7 @@ field("prepProbe").onclick = () => {
   const t = prepareTarget();
   if (!connected || job || !Number.isFinite(t) || t <= 0 || t > 102.3) return;
   predictionBlocked = false;
+  power?.ensureOn();
   prepared = Math.round(t * 10);
   predictionNote("Preparing probe at " + scale.format(t) + " · Nano unchanged");
   render();
@@ -718,6 +760,7 @@ async function connect(
         tracker = new CoreTracker();
       }
       probeId = d.id;
+      if (!known || recalled) power = setupPower(d.id);
     }
     if (!isProbe && d) {
       if (
@@ -901,6 +944,7 @@ async function connect(
       }
       if (isProbe) {
         bt.link(false);
+        power?.disconnect();
         markReleased(d);
         if (ownedPrediction(probeId))
           predictionNote(
@@ -1388,6 +1432,7 @@ function showArchivedHistory() {
 }
 showArchivedHistory();
 function endSession(reason: string) {
+  if (!job?.cal) power?.restore();
   if (!mock && (ownedPrediction(probeId) || prepared)) {
     prepared = 0;
     predictionBlocked = false;

@@ -10,7 +10,9 @@ Sous Speed connects an Anova Nano and a Combustion Predictive Thermometer over W
 
 ## Connect the devices
 
-Close the Anova and Combustion apps. Tap **Connect cooker**, then **Connect probe** and choose the thermometer itself. Next time, use **Reconnect both devices** if Chrome offers it.
+Close the Anova and Combustion apps. With the probe dry and out of the bag, tap **Connect probe** and select the thermometer. Wait for **Always On verified** before bagging. Meat juices can bridge the charging contacts and put the probe to sleep. If verification fails, set [Always On in the Combustion app](https://combustioninc.gorgias.help/en-US/combustion-app-always-on-mode-1268555) and reconnect.
+
+Tap **Connect cooker**. Next time, use **Reconnect both devices** if Chrome offers it.
 
 The probe reports **Battery OK** or **Battery low** beside the core temperature. [Combustion’s Bluetooth protocol](https://github.com/combustion-inc/combustion-documentation/blob/main/probe_ble_specification.rst#battery-status-and-virtual-sensors) provides no percentage in the status packet. Charge the probe before a long cook even if it says OK.
 
@@ -48,7 +50,7 @@ Presets are cooking preferences. The app can’t verify pasteurization. [FoodSaf
 
 **Stuck connecting?** Let the six-second reconnect countdown finish. If retries run out, tap **Retry this probe**. Use **Connect probe** to pick another device or renew missing permissions.
 
-**Only the tip reads?** Tap **Prepare probe** to request a prediction target without starting the Nano. Wait for all eight sensors. Cooks set a prediction target if none exists. Stay connected after stopping so the app can restore the previous state. Use **Restore probe** if prompted.
+**Only the tip reads?** Tap **Prepare probe** to request a prediction target without starting the Nano. Wait for all eight sensors. Cooks set a prediction target if none exists. Stay connected after stopping until the app restores any prediction and power settings it changed. If Always On was already enabled, or you connected without cooking, tap **Standby in Charger** before storing the probe. Use **Restore probe** if prompted.
 
 **Readings keep dropping?** Open [Bluetooth diagnostics](https://darkcorners.dev/sous-speed/?diagnostics=1) in Calibration before connecting. Tap **Compare for 60 seconds** and try once in air and once in cooking position. Compare **distinct full samples** and **longest gap**. Broadcasts can repeat a measurement and never drive control. Chrome may require its experimental Web Platform features flag to receive them.
 
