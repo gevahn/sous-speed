@@ -186,17 +186,23 @@ export async function connectProbe(
     device.gatt?.disconnect();
     reconnect();
   };
+  // Android can report a transient read failure as NotSupportedError
+  // even when the characteristic has already returned temperatures.
+  function transientRead(e: unknown) {
+    return (
+      e instanceof DOMException &&
+      (e.name === "NetworkError" ||
+        (e.name === "NotSupportedError" &&
+          /GATT Error Unknown/i.test(e.message)))
+    );
+  }
   // A rejected request is finished. A timeout may still have a live
   // operation, so never start an overlapping retry on that connection.
   async function readOnce() {
     try {
       return await readStatus();
     } catch (e) {
-      if (
-        closed ||
-        device.gatt?.connected !== true ||
-        !(e instanceof DOMException && e.name === "NetworkError")
-      )
+      if (closed || device.gatt?.connected !== true || !transientRead(e))
         throw e;
       progress("Read interrupted · retrying on this link");
       return readStatus();
@@ -228,7 +234,7 @@ export async function connectProbe(
           return view;
         },
         (e) => {
-          if (e instanceof DOMException && e.name === "NetworkError") throw e;
+          if (transientRead(e)) throw e;
           if (!closed) progress("Read failed (" + String(e) + ")");
         },
       );

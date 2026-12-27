@@ -48,7 +48,7 @@ Presets are cooking preferences. The app can’t verify pasteurization. [FoodSaf
 
 ## If the probe acts up
 
-**Stuck connecting?** Let the six-second reconnect countdown finish. If retries run out, tap **Retry this probe**. Use **Connect probe** to pick another device or renew missing permissions.
+**Stuck connecting?** After a drop, the app waits six seconds between attempts. If direct reads stall during recovery, it tries notifications, then returns to direct reads if notifications fail. **Stop retrying probe** cancels the next attempt. If initial pairing fails, tap **Retry this probe**. Use **Connect probe** to pick another device or renew missing permissions.
 
 **Only the tip reads?** Tap **Prepare probe** to request a prediction target without starting the Nano. Wait for all eight sensors. Cooks set a prediction target if none exists. Stay connected after stopping until the app restores any prediction and power settings it changed. If Always On was already enabled, or you connected without cooking, tap **Standby in Charger** before storing the probe. Use **Restore probe** if prompted.
 

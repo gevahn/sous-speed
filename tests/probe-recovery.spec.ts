@@ -8,7 +8,30 @@ test.beforeEach(async ({ page }) => {
       raw = 0;
     const data = Object.assign(new EventTarget(), {
       properties: { read: true, notify: true },
+      value: new DataView(new ArrayBuffer(30)),
+      startNotifications: async () => {
+        sessionStorage.subs = (sessionStorage.subs || "") + "1";
+        if (sessionStorage.bag) return new Promise<void>(() => {});
+        if (sessionStorage.rejectNotify)
+          throw new DOMException("Subscription failed", "NetworkError");
+        sessionStorage.stuck = "";
+        data.value = await data.readValue();
+        setTimeout(
+          () => data.dispatchEvent(new Event("characteristicvaluechanged")),
+          10,
+        );
+      },
       readValue: async () => {
+        if (sessionStorage.bag) {
+          const link = sessionStorage.opens.length;
+          if (link === 1 || (link === 2 && sessionStorage.firstReturned))
+            throw new DOMException("GATT Error Unknown.", "NotSupportedError");
+          if (link === 2) sessionStorage.firstReturned = "1";
+        }
+        if (sessionStorage.stuck && sessionStorage.opens.length === 2)
+          return new Promise<DataView>(() => {});
+        if (sessionStorage.cached && sessionStorage.opens.length === 2)
+          return data.value;
         if (!calls++)
           throw new DOMException("Transient failure", "NetworkError");
         const v = new DataView(new ArrayBuffer(30));
@@ -22,6 +45,7 @@ test.beforeEach(async ({ page }) => {
           v.setUint8(i, Number(bits & 255n));
           bits >>= 8n;
         }
+        data.value = v;
         return v;
       },
     });
@@ -102,6 +126,10 @@ test("preparation survives link loss, retries without the picker and restores on
 test("repeated discovery failures each get a fixed six-second cooldown", async ({
   page,
 }) => {
+  // Freeze real time before measuring the six-second boundaries under load.
+  await page.clock.pauseAt(
+    new Date(await page.evaluate(() => Date.now() + 1500)),
+  );
   await page.evaluate(() => {
     sessionStorage.failDiscovery = "1";
     window.dispatchEvent(new Event("test-drop"));
@@ -130,6 +158,50 @@ test("stalled probe service discovery expires after five seconds before a six-se
   await page.clock.runFor(1000);
   await expect(page.locator("#ps")).toHaveText("Online");
   expect(await page.evaluate(() => sessionStorage.opens.length)).toBe(3);
+});
+for (const issue of ["stuck", "cached", "rejectNotify"]) {
+  test(
+    "automatic recovery rotates transports after " + issue,
+    async ({ page }) => {
+      await page.evaluate((mode) => {
+        sessionStorage[mode] = "1";
+        if (mode === "rejectNotify") sessionStorage.stuck = "1";
+        window.dispatchEvent(new Event("test-drop"));
+      }, issue);
+      await page.clock.runFor(15500);
+      await expect(page.locator("#ps")).toHaveText(
+        issue === "cached" ? "Stale" : "Retrying",
+      );
+      await page.clock.runFor(13000);
+      await expect(page.locator("#ps")).toHaveText("Online");
+      await expect(page.locator("#core")).toHaveText("68.0°F");
+      expect(await page.evaluate(() => sessionStorage.subs)).toBe("1");
+      expect(await page.evaluate(() => sessionStorage.opens.length)).toBe(
+        issue === "rejectNotify" ? 4 : 3,
+      );
+    },
+  );
+}
+test("one sample, repeated Android GATT failure and notification timeout still recover without a picker", async ({
+  page,
+}) => {
+  await page.evaluate(() => (sessionStorage.bag = "1"));
+  await page.clock.runFor(11000);
+  expect(await page.evaluate(() => sessionStorage.opens.length)).toBe(2);
+  await expect(page.locator("#pProgress")).toContainText("next notifications");
+  await page.clock.runFor(18000);
+  expect(await page.evaluate(() => sessionStorage.subs)).toBe("1");
+  await expect(page.locator("#pProgress")).toContainText("next direct read");
+  await page.clock.runFor(8000);
+  await expect(page.locator("#ps")).toHaveText("Online");
+  expect(await page.evaluate(() => sessionStorage.opens.length)).toBe(4);
+});
+test("cancelling the cooldown leaves no reconnect timer", async ({ page }) => {
+  await page.evaluate(() => window.dispatchEvent(new Event("test-drop")));
+  await page.click("#cancelProbeRetry");
+  await page.clock.runFor(9000);
+  await expect(page.locator("#ps")).toHaveText("Offline");
+  expect(await page.evaluate(() => sessionStorage.opens)).toBe("1");
 });
 test("instant packets do not replace or refresh the last full reading", async ({
   page,

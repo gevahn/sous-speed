@@ -480,8 +480,14 @@ const released = new Map<string, number>();
 function markReleased(d?: BluetoothDevice) {
   if (d) released.set(d.id, performance.now() + probeCooldownMs);
 }
-function waitForProbe(until: number, why: string, go: () => void) {
+function waitForProbe(
+  until: number,
+  why: string,
+  go: () => void,
+  cancelled = () => false,
+) {
   const tick = () => {
+    if (cancelled()) return;
     const left = until - performance.now();
     if (left <= 0) {
       go();
@@ -628,6 +634,7 @@ async function connect(
     ? "notify"
     : "direct",
   recalled = false,
+  recovering = false,
 ) {
   let release: (() => void) | undefined;
   const id = isProbe ? "probe" : "nano";
@@ -643,16 +650,51 @@ async function connect(
   let d = known,
     disconnected = false;
   let probeStep = "",
-    probeReady = false;
+    probeReady = false,
+    newSamples = 0;
+  let transport: "read" | "notify" | undefined;
+  function recoveryPath(): ProbeAttempt {
+    if (!transport) return attempt;
+    if (transport === "notify") return "direct";
+    return recovering && newSamples < 2 ? "notify" : "direct";
+  }
   const stage = (s: string) => {
     if (isProbe && !disconnected && stageLabel(s)) {
       probeStep = s;
       bt.stage(stageLabel(s));
     }
-    if (isProbe && !disconnected && s === "Enabling probe notifications")
-      bt.attempt("notify");
+    if (isProbe && !disconnected) {
+      if (s === "Reading status" || s.startsWith("Retrying direct"))
+        transport = "read";
+      if (s === "Enabling probe notifications") {
+        transport = "notify";
+        bt.attempt("notify");
+      }
+    }
     if (!disconnected) progress(isProbe, s);
   };
+  function queueRecovery(next: ProbeAttempt, reason: string) {
+    const path = next === "notify" ? "notifications" : "direct read";
+    const cancel = field("cancelProbeRetry");
+    cancel.hidden = false;
+    let cancelled = false;
+    cancel.onclick = () => {
+      cancelled = true;
+      cancel.hidden = true;
+      resetButton(true);
+      progress(true, "Retry stopped. Connect the probe to try again.");
+      render();
+    };
+    waitForProbe(
+      performance.now() + probeCooldownMs,
+      reason + " · next " + path,
+      () => {
+        cancel.hidden = true;
+        void connect(true, d, probeCooldownMs, undefined, next, false, true);
+      },
+      () => cancelled,
+    );
+  }
   function lost() {
     if (disconnected) return;
     release?.();
@@ -691,20 +733,14 @@ async function connect(
     input(id).disabled = true;
     badge(isProbe, "Retrying");
     if (isProbe) {
-      waitForProbe(
-        performance.now() + probeCooldownMs,
-        probeReady
-          ? "Lost the status stream"
-          : "Disconnected during " + (stageLabel(probeStep) || "setup"),
-        () =>
-          void connect(
-            true,
-            d,
-            probeCooldownMs,
-            undefined,
-            attempt === "notify" ? "notify" : "direct",
-          ),
-      );
+      // Discovery is shared by reads and notifications. Keep the planned
+      // transport until we actually reach the status characteristic. Cached
+      // first reads don't prove that a new stream is healthy.
+      const next = recoveryPath();
+      const reason = probeReady
+        ? "Lost the status stream"
+        : "Disconnected during " + (stageLabel(probeStep) || "setup");
+      queueRecovery(next, reason);
       render();
       return;
     }
@@ -742,6 +778,7 @@ async function connect(
     )
       throw Error("Reconnect the original long cook devices.");
     if (isProbe && d) {
+      if (interrupted?.probe === d.id) recovering = true;
       if (job && !job.cal && probeId !== d.id)
         throw Error("Reconnect the original probe to keep the locked core.");
       if (probeId === d.id && !job && predictionBlocked)
@@ -829,6 +866,7 @@ async function connect(
               }
               if (!status.mode) lastFull = status.newest;
               lastProbeFrame = b.slice();
+              newSamples++;
             }
             sample(b);
           },
@@ -986,6 +1024,26 @@ async function connect(
       isProbe &&
       e instanceof BluetoothTimeout &&
       e.stage === "Probe status read";
+    if (
+      isProbe &&
+      recovering &&
+      opened &&
+      d &&
+      !(
+        e instanceof DOMException &&
+        (["SecurityError", "NotAllowedError"].includes(e.name) ||
+          (e.name === "NotSupportedError" &&
+            !/GATT Error Unknown/i.test(e.message)))
+      )
+    ) {
+      disconnected = true;
+      badge(true, "Retrying");
+      queueRecovery(
+        recoveryPath(),
+        (stageLabel(probeStep) || "Probe setup") + " failed · " + String(e),
+      );
+      return;
+    }
     if (readTimeout && d && attempt !== "notify") {
       // Web Bluetooth cannot cancel an outstanding read. Start over on a
       // fresh connection to the selected probe, without reopening the picker.
@@ -1028,7 +1086,12 @@ async function connect(
       return;
     }
     const retrying =
-      known && opened && !recalled && attempt === "direct" && !readTimeout;
+      !recovering &&
+      known &&
+      opened &&
+      !recalled &&
+      attempt === "direct" &&
+      !readTimeout;
     if (retrying) lost();
     else if (!disconnected) {
       disconnected = true;
