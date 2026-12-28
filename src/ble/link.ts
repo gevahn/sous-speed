@@ -123,7 +123,7 @@ export async function connectProbe(
       clearTimeout(staleTimer);
       staleTimer = window.setTimeout(
         () => restart(new BluetoothTimeout("Fresh probe status")),
-        15000,
+        readDelay() >= 60000 ? 25000 : 15000,
       );
       resolveFirst();
     }
@@ -209,13 +209,38 @@ export async function connectProbe(
       return readStatus();
     }
   }
+  // A planned quiet interval is not a stalled stream. Keep the read timeout
+  // and require a new sequence when the check-in actually runs.
+  let sleeping = false;
+  function schedule(started: number) {
+    if (closed) return;
+    const delay = readDelay();
+    const remaining = delay - (Date.now() - started);
+    if (delay >= 60000 && remaining > 0) {
+      sleeping = true;
+      clearTimeout(staleTimer);
+      // Recheck preferences locally so leaving long cook restores live reads.
+      timer = window.setTimeout(
+        () => schedule(started),
+        Math.min(4000, remaining),
+      );
+      return;
+    }
+    timer = window.setTimeout(poll, sleeping ? 0 : delay >= 60000 ? 0 : delay);
+  }
   const poll = async () => {
     if (closed) return;
     try {
+      const started = Date.now();
+      const prior = previous;
+      const check = sleeping;
+      sleeping = false;
       const value = await timed("Probe status read", readOnce(), 8000);
       deliver(value);
+      if (check && previous === prior)
+        throw new BluetoothTimeout("Fresh probe status");
       await update(value);
-      if (!closed) timer = window.setTimeout(poll, readDelay());
+      schedule(started);
     } catch (e) {
       restart(e);
     }
@@ -248,7 +273,7 @@ export async function connectProbe(
         void read
           .then(async (view) => {
             if (view) await update(view);
-            if (!closed) timer = window.setTimeout(poll, readDelay());
+            schedule(Date.now());
           })
           .catch(restart);
         return;

@@ -1,4 +1,4 @@
-import { test, expect } from "@playwright/test";
+import { test, expect, type Page } from "@playwright/test";
 import { frame, integer, Cmd } from "../src/protocol/nano";
 test("physical transport shows a candidate water reading but locks writes until matched", async ({
   page,
@@ -478,9 +478,7 @@ test("setup retries once and offers the selected probe without a second picker",
   await expect(page.locator("#ps")).toHaveText("Online");
   await expect(page.locator("#retryProbe")).toBeHidden();
 });
-test("a physical Nano trim keeps T3 timing at the original goal without a heater write", async ({
-  page,
-}) => {
+async function connectHold(page: Page, logged = false) {
   await page.clock.install();
   await page.setViewportSize({ width: 375, height: 812 });
   const bath = [...integer(1555), 16, 1, 24, 0],
@@ -506,11 +504,63 @@ test("a physical Nano trim keeps T3 timing at the original goal without a heater
           rx.dispatchEvent(new Event("characteristicvaluechanged"));
         },
       };
+      const historyOut = Object.assign(new EventTarget(), {
+        startNotifications: async () => {},
+        value: new DataView(new ArrayBuffer(31)),
+      });
+      const historyIn = {
+        properties: { write: true },
+        writeValueWithResponse: async (bytes: Uint8Array) => {
+          if (bytes[4] !== 4) throw Error("Unexpected probe command");
+          if (sessionStorage.noLogs) throw Error("No log transport");
+          const req = new DataView(bytes.buffer, bytes.byteOffset);
+          const start = req.getUint32(6, true),
+            end = req.getUint32(10, true);
+          sessionStorage.logRows = String(
+            Number(sessionStorage.logRows || 0) + end - start + 1,
+          );
+          for (let seq = start; seq <= end; seq++) {
+            const data = new Uint8Array(31);
+            data.set([202, 254, 0, 0, 4, 1, 24]);
+            const v = new DataView(data.buffer);
+            v.setUint32(7, seq, true);
+            let packed = 0n;
+            for (let k = 0; k < 8; k++) packed |= 1766n << BigInt(k * 13);
+            for (let k = 11; k < 24; k++) {
+              data[k] = Number(packed & 255n);
+              packed >>= 8n;
+            }
+            let crc = 65535;
+            for (const b of data.slice(4)) {
+              crc ^= b << 8;
+              for (let k = 0; k < 8; k++)
+                crc = ((crc << 1) ^ (crc & 32768 ? 4129 : 0)) & 65535;
+            }
+            v.setUint16(2, crc, true);
+            historyOut.value = v;
+            historyOut.dispatchEvent(new Event("characteristicvaluechanged"));
+          }
+        },
+      };
       const status = Object.assign(new EventTarget(), {
         properties: { read: true },
         readValue: async () => {
-          const b = new DataView(new ArrayBuffer(30));
-          b.setUint32(4, ++seq, true);
+          const b = new DataView(new ArrayBuffer(100));
+          ++seq;
+          sessionStorage.reads = String(seq);
+          b.setUint32(
+            4,
+            sessionStorage.logs
+              ? 100 + Math.floor((Date.now() - epoch) / 5000)
+              : seq,
+            true,
+          );
+          if (sessionStorage.logs) {
+            b.setUint32(94, 42, true);
+            b.setUint16(98, 5000, true);
+            b.setUint8(49, 1);
+            b.setUint8(24, 50);
+          }
           b.setUint8(23, 2);
           let packed = 0n;
           for (let i = 0; i < 8; i++)
@@ -524,6 +574,7 @@ test("a physical Nano trim keeps T3 timing at the original goal without a heater
           return b;
         },
       });
+      const epoch = Date.now();
       let seq = 0;
       Object.defineProperty(navigator, "bluetooth", {
         value: {
@@ -531,7 +582,11 @@ test("a physical Nano trim keeps T3 timing at the original goal without a heater
             const nano = String(optionalServices?.[0]).startsWith("0e14");
             const channel = async (id: string) =>
               !nano
-                ? status
+                ? id.startsWith("6e400002")
+                  ? historyIn
+                  : id.startsWith("6e400003")
+                    ? historyOut
+                    : status
                 : id.startsWith("0e140001")
                   ? tx
                   : id.startsWith("0e140002")
@@ -542,6 +597,7 @@ test("a physical Nano trim keeps T3 timing at the original goal without a heater
             return Object.assign(new EventTarget(), {
               id: nano ? "nano" : "probe",
               gatt: {
+                getPrimaryService: async () => ({ getCharacteristic: channel }),
                 connect: async () => ({
                   getPrimaryService: async () => ({
                     getCharacteristic: channel,
@@ -578,9 +634,15 @@ test("a physical Nano trim keeps T3 timing at the original goal without a heater
   await page.click("[data-page=cook]");
   await page.click("#longMode");
   await page.click("#nano");
+  if (logged) await page.evaluate(() => (sessionStorage.logs = "1"));
   await page.click("#probe");
   await page.selectOption("#holdSensor", "2");
   page.on("dialog", (d) => d.accept());
+}
+test("a physical Nano trim keeps T3 timing at the original goal without a heater write", async ({
+  page,
+}) => {
+  await connectHold(page);
   await page.click("#holdStart");
   await page.clock.runFor(16000);
   const before = await page.innerText("#heldTime");
@@ -615,4 +677,59 @@ test("a physical Nano trim keeps T3 timing at the original goal without a heater
   );
   await expect(page.locator("#holdPhase")).toHaveText("Monitoring");
   expect(await page.evaluate(() => sessionStorage.unexpected)).toBeUndefined();
+});
+
+for (const minutes of [1, 5])
+  test(
+    "probe log check-in every " +
+      minutes +
+      " min recovers time without stale alarms",
+    async ({ page }) => {
+      await connectHold(page, true);
+      await page.check("#holdSlow");
+      await page.selectOption("#holdMinutes", String(minutes));
+      await page.click("#holdStart");
+      await page.clock.runFor(12000);
+      const reads = () => page.evaluate(() => Number(sessionStorage.reads));
+      const before = await reads();
+      await page.clock.runFor(minutes * 60000 - 16000);
+      expect(await reads()).toBe(before);
+      await page.clock.runFor(24000);
+      expect(await reads()).toBe(before + 1);
+      expect(
+        await page.evaluate(() => Number(sessionStorage.logRows)),
+      ).toBeGreaterThanOrEqual(minutes * 12 - 1);
+      await expect(page.locator("#holdRecovered")).toContainText(
+        "recovered readings",
+      );
+      await expect(page.locator("#holdPhase")).toHaveText("Monitoring");
+      await expect(page.locator("dialog")).not.toBeVisible();
+      const saved = await page.evaluate(() =>
+        JSON.parse(localStorage.getItem("sous-speed:v2:livelong")!),
+      );
+      expect(saved.verified).toBeGreaterThanOrEqual(minutes * 60000 - 25000);
+      expect(saved.verified + (saved.estimated ?? 0)).toBeLessThanOrEqual(
+        minutes * 60000 + 20000,
+      );
+      await page.uncheck("#holdSlow");
+      await page.clock.runFor(9500);
+      expect(await reads()).toBeGreaterThan(before + 1);
+      expect(
+        await page.evaluate(() => sessionStorage.unexpected),
+      ).toBeUndefined();
+    },
+  );
+
+test("an unavailable log falls back to frequent reads and warns", async ({
+  page,
+}) => {
+  await connectHold(page, true);
+  await page.evaluate(() => (sessionStorage.noLogs = "1"));
+  await page.check("#holdSlow");
+  await page.click("#holdStart");
+  await page.clock.runFor(82000);
+  await expect(page.locator("#alarm")).toContainText("Probe log unavailable");
+  expect(
+    await page.evaluate(() => Number(sessionStorage.reads)),
+  ).toBeGreaterThan(5);
 });

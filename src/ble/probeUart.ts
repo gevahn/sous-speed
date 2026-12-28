@@ -95,6 +95,7 @@ export class ProbeUart {
     rx: BluetoothRemoteGATTCharacteristic,
     data: Uint8Array,
     accept: (payload: Uint8Array) => boolean,
+    timeout = 2000,
   ) {
     if (this.receive) throw Error("Probe command already pending");
     this.signal.throwIfAborted();
@@ -115,7 +116,9 @@ export class ProbeUart {
         3000,
       );
       this.signal.throwIfAborted();
-      return await timed("Probe UART response", reply, 2000).catch(() => false);
+      return await timed("Probe UART response", reply, timeout).catch(
+        () => false,
+      );
     } finally {
       this.receive = undefined;
     }
@@ -159,6 +162,7 @@ export class ProbeUart {
         samples.set(seq, { seq, t: temperatures(b.subarray(4, 17)) });
         return samples.size === end - start + 1;
       },
+      Math.max(2000, (end - start + 1) * 125),
     );
     this.signal.throwIfAborted();
     if (!ok) throw Error("Incomplete probe history");

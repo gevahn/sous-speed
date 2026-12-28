@@ -1,3 +1,4 @@
+import { loadRows, storeRows } from "../control/logStorage";
 import { shareText } from "./share";
 import { duration } from "../control/longCook";
 import { plotSession, sessionPoints } from "./chart";
@@ -23,6 +24,12 @@ export function panes(mock: boolean) {
     try {
       const value = JSON.parse(localStorage.getItem(key + name) ?? "null");
       if (value == null) return fallback;
+      if (
+        (name === "long" || name === "latestProbeHistory") &&
+        value.history?.samples?.blocksV1
+      ) {
+        value.history.samples = loadRows(value.history.samples.blocksV1);
+      }
       if (typeof fallback !== "string" || typeof value === "string")
         return value;
     } catch {
@@ -33,6 +40,14 @@ export function panes(mock: boolean) {
   }
   function save(name: string, value: unknown) {
     try {
+      if ((name === "long" || name === "latestProbeHistory") && value) {
+        const c = value as import("../control/longCook").Checkpoint;
+        if (c.history)
+          value = {
+            ...c,
+            history: { ...c.history, samples: storeRows(c.history.samples) },
+          };
+      }
       localStorage.setItem(key + name, JSON.stringify(value));
       return true;
     } catch {
@@ -61,6 +76,7 @@ export function panes(mock: boolean) {
 <p>Insert into the thickest meat, clear of bone and air pockets. Check the selected sensor before locking it. Use a fully charged probe rated for this immersion.</p>
 </div>
 <label class="row"><input type="checkbox" id="holdSlow"> Low power · allow screen sleep</label>
+<label id="holdInterval" hidden>Probe check-in<select id="holdMinutes"><option value="1">Every minute</option><option value="5">Every 5 minutes</option><option value="0">Frequent reads</option></select></label>
 <p id="holdPower"></p>
 <div id="holdProgress" hidden>
 <div class="livePair"><span>Bath <b id="holdWater"></b></span><span id="holdPin"></span><span><span id="holdCoreLabel">Core</span> <b id="holdCore"></b></span></div>

@@ -145,6 +145,33 @@ function edit() {
   for (const id of ["f", "c"])
     el(id).classList.toggle("on", f === (id === "f"));
 }
+let directProbe = false;
+function checkInterval() {
+  const c = job?.hold?.data;
+  if (
+    !directProbe ||
+    !connected ||
+    !c?.slow ||
+    !c.checkMinutes ||
+    !c.history ||
+    c.history.warning ||
+    c.history.retry ||
+    !tracker.usable ||
+    latest?.mode !== 0 ||
+    latest.core !== c.sensor
+  )
+    return 0;
+  return c.checkMinutes * 60000;
+}
+function probeDelay() {
+  const c = job?.hold?.data;
+  if (!c?.slow) return 2000;
+  if (c.history?.pending.length) return 2000;
+  return (
+    checkInterval() ||
+    Math.min(4000, Math.max(2000, (c.history?.period ?? 5000) - 500))
+  );
+}
 function slowHold() {
   return !!job?.hold?.data.slow;
 }
@@ -594,8 +621,19 @@ function manageProbe(d: BluetoothDevice, signal: AbortSignal) {
     if (c && c.probe === d.id) captureSleep(c, time);
     const before = c?.history?.through;
     const h = c && d.id === c.probe ? trackHistory(c, b, time) : undefined;
+    if (
+      h &&
+      c &&
+      before !== undefined &&
+      h.through > before + 1 &&
+      checkInterval() &&
+      !h.pending.at(-1)?.aligned
+    ) {
+      h.warning = "Probe log timing changed. Using frequent readings.";
+      holdEvent(c, h.warning, true);
+    }
     if (h && before !== undefined && h.through > before + 1) {
-      job?.hold?.breakInterval(time);
+      if (!checkInterval()) job?.hold?.breakInterval(time);
       ui.save("long", c);
     }
     if (job && !job.cal) mode.ensureOn();
@@ -612,7 +650,7 @@ function manageProbe(d: BluetoothDevice, signal: AbortSignal) {
       !h ||
       !gap ||
       !current() ||
-      document.hidden ||
+      (document.hidden && !checkInterval()) ||
       failures >= 2 ||
       time < (historyCooldown.get(c) ?? 0)
     )
@@ -624,6 +662,18 @@ function manageProbe(d: BluetoothDevice, signal: AbortSignal) {
         gap.first,
         Math.min(gap.first + 59, gap.last),
       );
+      // Wait for the next real Nano interval to cover the right-hand log
+      // anchor. No radio operation is queued while the app waits.
+      if (checkInterval() && gap.aligned && gap.last === samples.at(-1)?.seq) {
+        const until = time + 12000;
+        while (
+          current() &&
+          checkInterval() &&
+          Date.now() < until &&
+          (h.trace?.at(-1)?.[1] ?? 0) < time
+        )
+          await new Promise((resolve) => setTimeout(resolve, 500));
+      }
       if (!current()) return;
       const wasComplete = c.completed;
       const oldTotal = totalTime(c);
@@ -639,7 +689,27 @@ function manageProbe(d: BluetoothDevice, signal: AbortSignal) {
         samples.some(
           (x) => Math.abs(x.t[c.sensor] - c.target) > tolerance + 1e-9,
         );
-      if (goalChanged || excursion || !h.pending.length) {
+      if (checkInterval() && job?.hold) {
+        const clock = job.hold;
+        for (const row of h.samples.slice(-samples.length)) {
+          if (row.bath === undefined) continue;
+          const event = clock.immersion.observe(
+            row.at,
+            row.bath,
+            row.t[c.sensor],
+            row.t,
+          );
+          if (event) holdEvent(c, event.message, event.alarm);
+        }
+      }
+      if (
+        goalChanged ||
+        excursion ||
+        (!h.pending.length &&
+          (!checkInterval() ||
+            seconds ||
+            (c.probeOnly !== priorProbeOnly && !!c.probeOnly)))
+      ) {
         const note =
           "Recovered " +
           h.samples.length +
@@ -671,6 +741,12 @@ function manageProbe(d: BluetoothDevice, signal: AbortSignal) {
       if (!current()) return;
       failures++;
       log("Probe history · " + String(e));
+      if (c.slow && c.checkMinutes && !h.retry)
+        holdEvent(
+          c,
+          "Probe log unavailable. Returning to frequent reads.",
+          true,
+        );
       h.retry = true;
       if (e instanceof BluetoothTimeout)
         historyCooldown.set(c, Date.now() + 60000);
@@ -953,19 +1029,11 @@ async function connect(
           attempt,
           bt.read,
           (signal) => manageProbe(d!, signal),
-          () =>
-            slowHold()
-              ? Math.min(
-                  4000,
-                  Math.max(
-                    2000,
-                    (job?.hold?.data.history?.period ?? 5000) - 500,
-                  ),
-                )
-              : 2000,
+          probeDelay,
         );
       else sample(sim.sample());
       if (disconnected) return;
+      directProbe = transport === "read";
       connected = true;
       probeReady = true;
       bt.stage("Ready");
@@ -2773,6 +2841,8 @@ function renderLong() {
       ((!control || deviceId === interrupted.nano) &&
         (!connected || probeId === interrupted.probe)),
     fresh,
+    scheduledMs: checkInterval(),
+    lastAt: last,
     water,
     core: fresh ? latest!.t[pin] : undefined,
     choice: pin,
@@ -2873,6 +2943,7 @@ function tickHold(clock: HoldClock, now: number) {
       sensors: usable ? latest?.t : undefined,
     },
     missing,
+    !!checkInterval(),
   );
   for (const event of events) holdEvent(c, event.message, event.alarm);
   if (latest?.low && !lowReported) {
@@ -2951,6 +3022,7 @@ function startLong() {
     events: [],
   };
   data.slow = field("holdSlow").checked;
+  data.checkMinutes = Number(field("holdMinutes").value);
   captureSleep(data, now, true);
   const j: Job = {
     cfg: { target: t, boost: 0, cooling: 0, cut: "cross-cut-shank" },
@@ -2998,7 +3070,7 @@ function startLong() {
   render();
   field("longPanel").scrollIntoView({ block: "start" });
 }
-field("holdSlow").onchange = () => {
+field("holdMinutes").onchange = field("holdSlow").onchange = () => {
   const c = job?.hold?.data ?? interrupted;
   if (c) {
     if (!field("holdSlow").checked && c.sleepAt !== undefined) {
@@ -3006,6 +3078,7 @@ field("holdSlow").onchange = () => {
       if (job?.hold) job.hold.waitingSince = undefined;
     }
     c.slow = field("holdSlow").checked;
+    c.checkMinutes = Number(field("holdMinutes").value);
     ui.save("long", c);
     if (job?.hold && c.slow) void wake?.release();
     else void lock();
@@ -3136,6 +3209,9 @@ function setupFlow() {
     if (saved.history && !validHistory(saved.history)) delete saved.history;
     interrupted = saved;
     field("holdSlow").checked = !!saved.slow;
+    field("holdMinutes").value = String(
+      saved.checkMinutes ?? (saved.slow ? 0 : 1),
+    );
     captureSleep(saved, Date.now(), true);
     pauseReason = "Monitoring interrupted by reload";
     saved.events.push(new Date().toLocaleString() + " · " + pauseReason);
@@ -3451,7 +3527,10 @@ setInterval(() => {
   bt.expireSignal();
   if (connected && (!last || Date.now() - last > 10000)) {
     core = undefined;
-    badge(true, instant ? "Tip only" : "Stale");
+    badge(
+      true,
+      checkInterval() ? "Between checks" : instant ? "Tip only" : "Stale",
+    );
   }
   if ((ready || water !== undefined) && Date.now() - bathAt > 15000) {
     ready = false;

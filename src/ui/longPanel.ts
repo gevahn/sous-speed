@@ -46,6 +46,8 @@ export function longPanel() {
       blocked: boolean;
       good: boolean;
       fresh: boolean;
+      scheduledMs: number;
+      lastAt: number;
       water?: number;
       core?: number;
       motor?: number;
@@ -74,15 +76,27 @@ export function longPanel() {
     field("holdClear").disabled = i.busy;
     field("holdHistory").hidden = !c;
     const slow = field("holdSlow").checked;
+    field("holdInterval").hidden = !slow;
+    const interval = slow && Number(field("holdMinutes").value);
     text(
       "holdPower",
       slow
-        ? "Slower Bluetooth reads. Screen can sleep. In-range probe logs count after wake even without bath history. Alerts may be delayed until you return."
+        ? interval
+          ? (clock && !i.scheduledMs
+              ? "Using frequent readings while scheduled log checks are unavailable. "
+              : "The probe log replaces estimates at each check-in. ") +
+            "Probe alerts may wait until then or until Chrome wakes."
+          : "Slower Bluetooth reads. Screen can sleep. In-range probe logs count after wake even without bath history. Alerts may be delayed until you return."
         : "Screen stays awake during monitoring.",
     );
     const fmt = (v?: number) => (v === undefined ? "—" : d.format(v));
-    const phase =
-      clock?.estimate !== undefined
+    const phase = clock?.scheduled
+      ? c?.completed
+        ? "Holding"
+        : c?.reached
+          ? "Monitoring"
+          : "Warming"
+      : clock?.estimate !== undefined
         ? "Estimating"
         : clock
           ? c?.completed
@@ -137,7 +151,14 @@ export function longPanel() {
       );
       text(
         "holdTotal",
-        "Elapsed " +
+        (i.scheduledMs && i.lastAt
+          ? "Last probe " +
+            fmt(clock?.data.history?.observedCore) +
+            " · " +
+            Math.max(0, Math.floor((Date.now() - i.lastAt) / 1000)) +
+            " s ago · "
+          : "") +
+          "Elapsed " +
           duration(Date.now() - c.started) +
           " · Goal " +
           hours +
@@ -248,9 +269,11 @@ export function longPanel() {
       "holdStatus",
       clock
         ? (clock.estimate !== undefined
-            ? "Probe offline · " +
-              (clock.model.fitted ? "Fitted model" : "2-inch model") +
-              " · "
+            ? clock.scheduled
+              ? "Between check-ins · "
+              : "Probe offline · " +
+                (clock.model.fitted ? "Fitted model" : "2-inch model") +
+                " · "
             : "") +
             clock.status +
             (clock.immersion.alerted ? " · Check bag immersion" : "") +

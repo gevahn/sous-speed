@@ -34,6 +34,7 @@ export type Checkpoint = {
   estimated?: number;
   probeOnly?: number;
   slow?: boolean;
+  checkMinutes?: number;
   sleepAt?: number;
   sleepWindows?: [number, number][];
   coreReady?: boolean;
@@ -49,6 +50,7 @@ export function validCheckpoint(c: Checkpoint) {
   return (
     c &&
     validHold(c.target, c.hours) &&
+    (c.checkMinutes === undefined || [0, 1, 5].includes(c.checkMinutes)) &&
     (c.slow === undefined || typeof c.slow === "boolean") &&
     (c.probeOnly === undefined ||
       (Number.isFinite(c.probeOnly) && c.probeOnly >= 0)) &&
@@ -99,6 +101,7 @@ export class HoldClock {
   readonly model = new HoldProjection();
   estimate?: number;
   waitingSince?: number;
+  scheduled = false;
   private modeledPoint?: [number, number, number];
   private offlineAt = 0;
   private invalidAt?: number;
@@ -131,11 +134,16 @@ export class HoldClock {
   }
   // Change sources only at interval boundaries. An estimate never becomes
   // a verified reading, including when the probe catches up after a gap.
-  monitor(input: Sample, missing: boolean) {
+  monitor(input: Sample, missing: boolean, scheduled = false) {
+    if (this.scheduled !== scheduled) {
+      this.offlineAt = input.now;
+      this.gapAlerted = false;
+    }
+    this.scheduled = scheduled;
     const { now, bathAt, bath } = input;
     const events: { message: string; alarm: boolean }[] = [];
     if (
-      missing &&
+      (missing || scheduled) &&
       bath !== undefined &&
       Number.isFinite(bath) &&
       bathAt <= now &&
@@ -147,13 +155,14 @@ export class HoldClock {
           this.breakInterval(now);
           this.offlineAt = now;
           this.gapAlerted = false;
-          events.push({
-            alarm: false,
-            message: "Probe signal lost. Estimating core from the live bath.",
-          });
+          if (!scheduled)
+            events.push({
+              alarm: false,
+              message: "Probe signal lost. Estimating core from the live bath.",
+            });
         }
         this.estimate = core;
-        if (!this.gapAlerted && now - this.offlineAt >= 60000) {
+        if (!scheduled && !this.gapAlerted && now - this.offlineAt >= 60000) {
           this.gapAlerted = true;
           events.push({
             alarm: true,
