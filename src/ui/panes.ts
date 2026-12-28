@@ -60,6 +60,8 @@ export function panes(mock: boolean) {
 <label>Core sensor<select id="holdSensor"><option value="">Coldest in meat</option>${Array.from({ length: 6 }, (_, i) => `<option value="${i}">T${i + 1}</option>`).join("")}</select></label>
 <p>Insert into the thickest meat, clear of bone and air pockets. Check the selected sensor before locking it. Use a fully charged probe rated for this immersion.</p>
 </div>
+<label class="row"><input type="checkbox" id="holdSlow"> Low power · allow screen sleep</label>
+<p id="holdPower"></p>
 <div id="holdProgress" hidden>
 <div class="livePair"><span>Bath <b id="holdWater"></b></span><span id="holdPin"></span><span><span id="holdCoreLabel">Core</span> <b id="holdCore"></b></span></div>
 <div class="holdMeter"><span id="holdTimeLabel">Verified time at temperature</span><b id="heldTime"></b><div id="holdSplit"></div><progress id="heldBar" max="1" value="0"></progress><div id="holdRemaining"></div></div>
@@ -72,7 +74,7 @@ export function panes(mock: boolean) {
 <p id="holdStatus" role="status"></p>
 <button id="holdStart"></button>
 <button id="holdClear" hidden>Archive interrupted cook</button>
-<p class="holdCaution">Keep this page visible, the phone powered and sound on. Background alerts can fail. Check water level regularly. Timing alone cannot verify food safety.</p>
+<p class="holdCaution">Keep this page visible and sound on for live alerts. Chrome can suspend Bluetooth and alarms during sleep. Check water level regularly. Timing alone cannot verify food safety.</p>
 <button id="testAlert">Test alarm</button>
 <details id="holdHistory" hidden><summary>Cook events</summary><ol id="holdEvents"></ol></details>
 </div>
@@ -403,6 +405,11 @@ export function panes(mock: boolean) {
         if (Number.isFinite(seconds))
           label.textContent +=
             " · " + duration(seconds * 1000) + " measured at temperature";
+        const probeCol = h.lines[0].split(",").indexOf("probeOnlySeconds");
+        const probeOnly = Number(h.lines.at(-1)?.split(",")[probeCol]);
+        if (probeOnly > 0)
+          label.textContent +=
+            " + " + duration(probeOnly * 1000) + " probe only";
         const modelCol = h.lines[0].split(",").indexOf("estimatedSeconds");
         const estimated = Number(h.lines.at(-1)?.split(",")[modelCol]);
         if (Number.isFinite(estimated) && estimated > 0)
@@ -486,7 +493,7 @@ export function panes(mock: boolean) {
       title,
       id: new Date().toISOString(),
       lines: [
-        "time,T1,T2,T3,T4,T5,T6,T7,T8,coreSensor,bath,sent,readback,state,alerts,suggested,probeEstimate,center,tauSeconds,fitRMSE,uncertainty,quarterInch,probeSeconds,cut,diffusivityMM2s,requestedBoostF,controlMode,reportedCoreSensor,meatCount,probeMode,predictionState,probeStatus,fitSource,fitGood,lockedCoreSensor,thicknessMM,verifiedSeconds,holdHours,estimatedSeconds,modeledCoreC",
+        "time,T1,T2,T3,T4,T5,T6,T7,T8,coreSensor,bath,sent,readback,state,alerts,suggested,probeEstimate,center,tauSeconds,fitRMSE,uncertainty,quarterInch,probeSeconds,cut,diffusivityMM2s,requestedBoostF,controlMode,reportedCoreSensor,meatCount,probeMode,predictionState,probeStatus,fitSource,fitGood,lockedCoreSensor,thicknessMM,verifiedSeconds,holdHours,estimatedSeconds,modeledCoreC,probeOnlySeconds",
       ],
     };
     history.unshift(active);

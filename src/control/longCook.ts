@@ -32,6 +32,10 @@ export type Checkpoint = {
   started: number;
   verified: number;
   estimated?: number;
+  probeOnly?: number;
+  slow?: boolean;
+  sleepAt?: number;
+  sleepWindows?: [number, number][];
   coreReady?: boolean;
   bathReady: boolean;
   reached: boolean;
@@ -39,12 +43,29 @@ export type Checkpoint = {
   events: string[];
 };
 export function totalTime(c: Checkpoint) {
-  return c.verified + (c.estimated ?? 0);
+  return c.verified + (c.estimated ?? 0) + (c.probeOnly ?? 0);
 }
 export function validCheckpoint(c: Checkpoint) {
   return (
     c &&
     validHold(c.target, c.hours) &&
+    (c.slow === undefined || typeof c.slow === "boolean") &&
+    (c.probeOnly === undefined ||
+      (Number.isFinite(c.probeOnly) && c.probeOnly >= 0)) &&
+    (c.sleepAt === undefined ||
+      (Number.isFinite(c.sleepAt) && c.sleepAt >= c.started)) &&
+    (c.sleepWindows === undefined ||
+      (Array.isArray(c.sleepWindows) &&
+        c.sleepWindows.every(
+          (r, i, a) =>
+            Array.isArray(r) &&
+            r.length === 2 &&
+            Number.isFinite(r[0]) &&
+            Number.isFinite(r[1]) &&
+            r[0] >= c.started &&
+            r[1] > r[0] &&
+            (!i || r[0] >= a[i - 1][1]),
+        ))) &&
     (c.coreReady === undefined || typeof c.coreReady === "boolean") &&
     typeof c.nano === "string" &&
     typeof c.probe === "string" &&
@@ -77,6 +98,7 @@ export class HoldClock {
   readonly immersion = new ImmersionWatch();
   readonly model = new HoldProjection();
   estimate?: number;
+  waitingSince?: number;
   private modeledPoint?: [number, number, number];
   private offlineAt = 0;
   private invalidAt?: number;
@@ -350,7 +372,12 @@ export class HoldClock {
             ? " h estimated goal reached. Includes " +
               duration(c.estimated) +
               " modeled time. Check the food and probe. The Nano will keep holding until you stop it."
-            : " hours at temperature complete. The Nano will keep holding until you stop it."),
+            : " hours at temperature complete. The Nano will keep holding until you stop it.") +
+          (c.probeOnly
+            ? " Includes " +
+              duration(c.probeOnly) +
+              " probe-only time without bath readings."
+            : ""),
       };
     }
   }

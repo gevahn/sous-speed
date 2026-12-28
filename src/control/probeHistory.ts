@@ -26,6 +26,7 @@ type Recovered = LogSample & {
   at: number;
   bath?: number;
   model?: number;
+  probeOnly?: number;
   credited?: number;
   replaced?: number;
 };
@@ -39,6 +40,7 @@ export type ProbeHistory = {
   observedAt?: number;
   observedCore?: number;
   reviewedUntil?: number;
+  sleepReviewedUntil?: number;
   missing: number;
   warning?: string;
   retry?: boolean;
@@ -62,6 +64,7 @@ export function validHistory(h: ProbeHistory) {
     uint(h.through) &&
     uint(h.missing) &&
     (h.warning === undefined || typeof h.warning === "string") &&
+    (h.sleepReviewedUntil === undefined || time(h.sleepReviewedUntil)) &&
     (h.reviewedUntil === undefined || time(h.reviewedUntil)) &&
     (h.observedAt === undefined || time(h.observedAt)) &&
     (h.observedCore === undefined || Number.isFinite(h.observedCore)) &&
@@ -97,7 +100,7 @@ export function validHistory(h: ProbeHistory) {
       (s) =>
         s &&
         uint(s.seq) &&
-        [s.model, s.bath, s.replaced, s.credited].every(
+        [s.model, s.bath, s.replaced, s.credited, s.probeOnly].every(
           (x) => x === undefined || Number.isFinite(x),
         ) &&
         time(s.at) &&
@@ -148,7 +151,10 @@ export function trackHistory(c: Checkpoint, b: Uint8Array, now: number) {
       first,
       last: high - 1,
       at: now - (high - first) * period,
-      ...(h.trace?.length && aligned
+      ...((h.trace?.length ||
+        c.sleepAt !== undefined ||
+        c.sleepWindows?.length) &&
+      aligned
         ? { aligned: true, left: h.observedCore, right: current }
         : {}),
     });
@@ -230,13 +236,38 @@ function reconcile(
   value: number,
   right: number | undefined,
 ) {
-  const trace = h.trace;
+  const trace = h.trace ?? [];
   const valid = (v?: number): v is number =>
     v !== undefined && Number.isFinite(v) && v >= -20 && v <= 100;
-  if (!trace?.length || !valid(value)) return;
+  if (!valid(value)) return;
   const inside = (v: number) => Math.abs(v - c.target) <= tolerance + 1e-9;
   const start = row.at - (valid(left) ? h.period : 0);
   const end = row.at + (valid(right) ? h.period : 0);
+  // Screen-off windows are closed before live/model timing restarts. Never
+  // infer bath measurements, or bridge invalid/overwritten probe records.
+  if (inside(value) && c.sleepWindows?.length) {
+    const credit = (a: number, b: number, other: number) => {
+      if (!inside(other)) return;
+      for (const [from, to] of c.sleepWindows!) {
+        const ms =
+          Math.min(b, to) -
+          Math.max(
+            a,
+            from,
+            c.started,
+            h.reviewedUntil ?? 0,
+            h.sleepReviewedUntil ?? 0,
+          );
+        if (ms <= 0) continue;
+        h.sleepReviewedUntil = Math.min(to, b);
+        c.probeOnly = (c.probeOnly ?? 0) + ms;
+        row.probeOnly = (row.probeOnly ?? 0) + ms;
+        c.reached = true;
+      }
+    };
+    if (valid(left)) credit(start, row.at, left);
+    if (valid(right)) credit(row.at, end, right);
+  }
   let lo = 0,
     hi = trace.length;
   while (lo < hi) {
@@ -314,7 +345,7 @@ export function historyStats(c: Checkpoint) {
 export function historyCsv(c: Checkpoint) {
   const h = c.history!;
   return [
-    "estimated_time,sequence,period_ms,T1_C,T2_C,T3_C,T4_C,T5_C,T6_C,T7_C,T8_C,locked_sensor,locked_C,target_C,in_band,model_C,model_minus_measured_C,replaced_estimated_seconds,bath_C,credited_seconds,source",
+    "estimated_time,sequence,period_ms,T1_C,T2_C,T3_C,T4_C,T5_C,T6_C,T7_C,T8_C,locked_sensor,locked_C,target_C,in_band,model_C,model_minus_measured_C,replaced_estimated_seconds,bath_C,credited_seconds,source,probe_only_seconds",
     ...h.samples.map((r) => {
       const v = r.t[c.sensor];
       return [
@@ -332,6 +363,7 @@ export function historyCsv(c: Checkpoint) {
         r.bath ?? "",
         (r.credited ?? 0) / 1000,
         "probe log",
+        (r.probeOnly ?? 0) / 1000,
       ].join(",");
     }),
   ].join("\n");

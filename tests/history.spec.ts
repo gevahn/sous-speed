@@ -52,7 +52,7 @@ test("a paused long cook retains its verified clock and exports recovered readin
     await page.evaluate(() => document.body.scrollWidth),
   ).toBeLessThanOrEqual(375);
 });
-for (const target of [68, 70])
+for (const target of [68, 70, 69])
   test(
     "reconnecting reconciles a 67°C dip against a goal of " + target + "°C",
     async ({ page }) => {
@@ -73,6 +73,7 @@ for (const target of [68, 70])
               started: now - 60000,
               verified: 12000,
               estimated: 16000,
+              ...(goal === 69 ? { sleepAt: now - 22000, slow: true } : {}),
               bathReady: true,
               reached: false,
               completed: false,
@@ -86,15 +87,18 @@ for (const target of [68, 70])
                 pending: [],
                 missing: 0,
                 samples: [],
-                trace: [0, 1, 2, 3].map((i) => [
-                  now - 18000 + i * 4000,
-                  now - 14000 + i * 4000,
-                  68,
-                  68,
-                  68,
-                  68,
-                  true,
-                ]),
+                trace:
+                  goal === 69
+                    ? []
+                    : [0, 1, 2, 3].map((i) => [
+                        now - 18000 + i * 4000,
+                        now - 14000 + i * 4000,
+                        68,
+                        68,
+                        68,
+                        68,
+                        true,
+                      ]),
               },
             }),
           );
@@ -153,8 +157,30 @@ for (const target of [68, 70])
       }, target);
       await page.goto("/?long=1");
       await expect(page.locator("#heldTime")).toHaveText("00:00:28");
+      if (target === 69) {
+        await page.reload();
+        await expect(page.locator("#holdSlow")).toBeChecked();
+      }
       await page.click("#probe");
       await page.clock.runFor(1200);
+      if (target === 69) {
+        await expect(page.locator("#holdSplit")).toContainText(
+          "probe only (bath unknown)",
+        );
+        await expect(page.locator("#holdPhase")).toHaveText("Paused");
+        const saved = await page.evaluate(() =>
+          JSON.parse(localStorage.getItem("sous-speed:v2:livelong")!),
+        );
+        expect(saved.probeOnly).toBeGreaterThan(18000);
+        expect(saved.probeOnly).toBeLessThanOrEqual(20000);
+        expect(saved.verified).toBe(12000);
+        expect(saved.estimated).toBe(16000);
+        await page.reload();
+        await expect(page.locator("#holdSplit")).toContainText(
+          "probe only (bath unknown)",
+        );
+        return;
+      }
       const panel = page.locator("#holdComparison");
       await expect(panel).toContainText("0.60°F average absolute");
       await expect(panel).toContainText("1.80°F worst");

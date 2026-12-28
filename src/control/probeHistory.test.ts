@@ -64,7 +64,7 @@ it("recovers only missed sequences across reload without crediting time", () => 
     historyCsv(restored)
       .split("\n")
       .slice(1)
-      .every((x) => x.endsWith(",,0,probe log")),
+      .every((x) => x.endsWith(",,0,probe log,0")),
   ).toBe(true);
 });
 it("skips overwritten records and stops on a different log session", () => {
@@ -196,4 +196,43 @@ it("leaves estimates alone on clock mismatch, invalid temperatures or missing Na
   );
   expect(d.estimated).toBe(15000);
   expect(d.verified).toBe(17000);
+});
+
+it("credits only aligned in-range probe-only intervals in the screen-off window across batches", () => {
+  const c = cook();
+  c.hours = 0.25;
+  c.verified = 891000;
+  c.sleepWindows = [[102000, 119000]];
+  trackHistory(c, status(10), 100000);
+  const h = trackHistory(c, status(15), 125000)!;
+  appendHistory(h, [sample(11), sample(12)], c);
+  expect(c.probeOnly).toBe(8000);
+  const restored = structuredClone(c);
+  appendHistory(restored.history!, [sample(13), sample(14, 55)], restored);
+  expect(restored.probeOnly).toBe(13000);
+  expect(restored.completed).toBe(true);
+  expect(restored.verified).toBe(891000);
+  expect(restored.estimated).toBeUndefined();
+  expect(validCheckpoint(restored)).toBe(true);
+  expect(validCheckpoint({ ...restored, probeOnly: -1 })).toBe(false);
+  expect(
+    validCheckpoint({
+      ...restored,
+      sleepWindows: [
+        [102000, 119000],
+        [110000, 120000],
+      ],
+    }),
+  ).toBe(false);
+});
+it("excludes unaligned or overwritten screen-off time", () => {
+  const c = cook();
+  c.sleepWindows = [[100000, 200000]];
+  trackHistory(c, status(10), 100000);
+  const h = trackHistory(c, status(14, 13), 120000)!;
+  appendHistory(h, [sample(13)], c);
+  expect(c.probeOnly).toBe(5000);
+  trackHistory(c, status(16), 190000);
+  appendHistory(h, [sample(15)], c);
+  expect(c.probeOnly).toBe(5000);
 });

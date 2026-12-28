@@ -77,6 +77,7 @@ export async function connectProbe(
     result: Uint8Array | "timeout" | "failed" | "interrupted",
   ) => void,
   prepare?: (signal: AbortSignal) => (frame: Uint8Array) => Promise<void>,
+  readDelay = () => 2000,
 ) {
   const session = new AbortController();
   const sync = prepare?.(session.signal);
@@ -214,7 +215,7 @@ export async function connectProbe(
       const value = await timed("Probe status read", readOnce(), 8000);
       deliver(value);
       await update(value);
-      if (!closed) timer = window.setTimeout(poll, 2000);
+      if (!closed) timer = window.setTimeout(poll, readDelay());
     } catch (e) {
       restart(e);
     }
@@ -241,13 +242,13 @@ export async function connectProbe(
       await timed("Probe status read", Promise.race([read, first]), timeout);
       if (closed) return;
       if (previous) {
-        progress("Reading status every 2 seconds");
+        progress("Reading status every " + readDelay() / 1000 + " seconds");
         // An event can arrive while the GATT read remains pending. Keep
         // receiving fresh events, without queuing a second operation.
         void read
           .then(async (view) => {
             if (view) await update(view);
-            if (!closed) timer = window.setTimeout(poll, 2000);
+            if (!closed) timer = window.setTimeout(poll, readDelay());
           })
           .catch(restart);
         return;

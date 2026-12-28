@@ -73,6 +73,13 @@ export function longPanel() {
     field("holdClear").hidden = !paused;
     field("holdClear").disabled = i.busy;
     field("holdHistory").hidden = !c;
+    const slow = field("holdSlow").checked;
+    text(
+      "holdPower",
+      slow
+        ? "Slower Bluetooth reads. Screen can sleep. In-range probe logs count after wake even without bath history. Alerts may be delayed until you return."
+        : "Screen stays awake during monitoring.",
+    );
     const fmt = (v?: number) => (v === undefined ? "—" : d.format(v));
     const phase =
       clock?.estimate !== undefined
@@ -98,17 +105,24 @@ export function longPanel() {
       const total = totalTime(c);
       text(
         "holdTimeLabel",
-        c.estimated
-          ? "Time at temperature · includes estimates"
-          : "Verified time at temperature",
+        c.probeOnly
+          ? "Time at temperature · includes probe-only time"
+          : c.estimated
+            ? "Time at temperature · includes estimates"
+            : "Verified time at temperature",
       );
       text(
         "holdSplit",
-        c.estimated
-          ? duration(c.verified) +
-              " measured + " +
-              duration(c.estimated) +
-              " estimated"
+        c.estimated || c.probeOnly
+          ? [
+              duration(c.verified) + " measured",
+              c.estimated ? duration(c.estimated) + " estimated" : "",
+              c.probeOnly
+                ? duration(c.probeOnly) + " probe only (bath unknown)"
+                : "",
+            ]
+              .filter(Boolean)
+              .join(" + ")
           : "",
       );
       text("heldTime", duration(total));
@@ -160,7 +174,11 @@ export function longPanel() {
                 : ""),
           );
         if (h.missing) parts.push(h.missing + " no longer on the probe.");
-        if (count && !h.samples.some((s) => s.credited !== undefined))
+        if (
+          count &&
+          !c.probeOnly &&
+          !h.samples.some((s) => s.credited !== undefined)
+        )
           parts.push("No matching bath intervals. Timer unchanged.");
       }
       text("holdRecovered", parts.join(" "));
@@ -237,8 +255,10 @@ export function longPanel() {
             clock.status +
             (clock.immersion.alerted ? " · Check bag immersion" : "") +
             (i.low ? " · Probe battery low" : "") +
-            (i.awake ? "" : " · Keep screen awake manually")
-        : (paused ? i.reason + " · Gap excluded. " : "") +
+            (i.awake || slow ? "" : " · Keep screen awake manually")
+        : (paused
+            ? i.reason + " · Only recovered time counts during sleep. "
+            : "") +
             (reason ||
               "Lock T" +
                 (pin + 1) +

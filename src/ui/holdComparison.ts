@@ -18,14 +18,16 @@ export function renderComparison(
   box.replaceChildren();
   if (!c || !h?.samples.length) return;
   const { n, mean, worst, bias, credited, replaced } = comparison(c);
-  if (!n && !credited && !replaced) return;
+  const probeOnly = c.probeOnly ?? 0;
+  if (!n && !credited && !replaced && !probeOnly) return;
   box.hidden = false;
   const summary = document.createElement("summary");
-  const delta = credited - replaced;
+  const delta = credited + probeOnly - replaced;
   summary.textContent =
     "Backfill · " +
     duration(credited) +
     " measured · " +
+    (probeOnly ? duration(probeOnly) + " probe only · " : "") +
     (delta === 0
       ? "total unchanged"
       : (delta > 0 ? "+" : "−") + duration(Math.abs(delta)) + " net");

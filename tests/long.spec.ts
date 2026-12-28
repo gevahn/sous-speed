@@ -146,3 +146,27 @@ test("a goal reached during probe loss is labeled and never stops the Nano", asy
   await page.click("[data-page=logs]");
   await expect(page.locator("#history")).toContainText("estimated");
 });
+
+test("low power keeps monitoring across visibility changes and resumes with fresh readings", async ({
+  page,
+}) => {
+  await page.check("#holdSlow");
+  await page.click("#holdStart");
+  await page.clock.runFor(470000);
+  const before = await page.innerText("#heldTime");
+  const hidden = async (value: boolean) =>
+    page.evaluate((value) => {
+      Object.defineProperty(document, "hidden", { value, configurable: true });
+      document.dispatchEvent(new Event("visibilitychange"));
+    }, value);
+  await hidden(true);
+  await page.clock.runFor(60000);
+  await hidden(false);
+  await page.clock.runFor(15000);
+  await expect(page.locator("#holdPhase")).toHaveText("Monitoring");
+  await expect(page.locator("#heldTime")).not.toHaveText(before);
+  await expect(page.locator("dialog")).not.toBeVisible();
+  await page.uncheck("#holdSlow");
+  await hidden(true);
+  await expect(page.locator("#holdPhase")).toHaveText("Paused");
+});

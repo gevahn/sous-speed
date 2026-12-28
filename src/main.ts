@@ -26,6 +26,7 @@ import { Cmd, nanoFaults, value } from "./protocol/nano";
 import { celsius, fahrenheit, temperature } from "./temperature";
 import {
   HoldClock,
+  duration,
   totalTime,
   validCheckpoint,
   type Checkpoint,
@@ -144,7 +145,11 @@ function edit() {
   for (const id of ["f", "c"])
     el(id).classList.toggle("on", f === (id === "f"));
 }
+function slowHold() {
+  return !!job?.hold?.data.slow;
+}
 function render() {
+  if (slowHold() && document.hidden) return;
   for (const [id, v] of [
     ["water", water],
     ["core", core],
@@ -215,11 +220,13 @@ function render() {
 async function lock() {
   if (
     !wake &&
+    !slowHold() &&
     !document.hidden &&
     (since || job || guide.keepAwake() || bt.running)
   )
     try {
       wake = await navigator.wakeLock.request("screen");
+      if (slowHold()) void wake.release();
       wake.onrelease = () => {
         wake = undefined;
       };
@@ -414,8 +421,9 @@ async function poll() {
       badge(false, "Check");
       progress(false, step + " · " + String(e));
       show("info", String(e));
-      if (job) pauseFlow(String(e), true);
-      else if (since) warn(String(e));
+      if (job) {
+        if (!sleepRecovery()) pauseFlow(String(e), true);
+      } else if (since) warn(String(e));
     }
   } finally {
     reading = false;
@@ -572,6 +580,18 @@ function manageProbe(d: BluetoothDevice, signal: AbortSignal) {
   return async (b: Uint8Array) => {
     const c = job?.hold?.data ?? interrupted;
     const time = Date.now();
+    // Leave the last log anchor intact while suspended. This lets us fetch
+    // the entire unmonitored span even if a few background reads arrived.
+    if (
+      c?.sleepAt !== undefined &&
+      document.hidden &&
+      (!job?.hold ||
+        !ready ||
+        time - bathAt > 15000 ||
+        time - c.sleepAt > 15000)
+    )
+      return;
+    if (c && c.probe === d.id) captureSleep(c, time);
     const before = c?.history?.through;
     const h = c && d.id === c.probe ? trackHistory(c, b, time) : undefined;
     if (h && before !== undefined && h.through > before + 1) {
@@ -607,6 +627,7 @@ function manageProbe(d: BluetoothDevice, signal: AbortSignal) {
       if (!current()) return;
       const wasComplete = c.completed;
       const oldTotal = totalTime(c);
+      const priorProbeOnly = c.probeOnly ?? 0;
       const reached = c.reached;
       appendHistory(h, samples, c);
       const goalChanged = wasComplete !== c.completed;
@@ -623,6 +644,11 @@ function manageProbe(d: BluetoothDevice, signal: AbortSignal) {
           "Recovered " +
           h.samples.length +
           " probe readings in this cook. " +
+          (c.probeOnly &&
+          (c.probeOnly !== priorProbeOnly || goalChanged || !h.pending.length)
+            ? duration(c.probeOnly) +
+              " probe-only time included. Bath unknown. "
+            : "") +
           (excursion
             ? "Locked sensor outside target band during a gap. Check the cook. "
             : "") +
@@ -636,7 +662,7 @@ function manageProbe(d: BluetoothDevice, signal: AbortSignal) {
             ? c.completed
               ? c.estimated
                 ? "Goal reached including estimates. "
-                : "Measured goal reached. "
+                : "Goal reached. "
               : "Corrected time is below goal. "
             : "");
         holdEvent(c, note, excursion || goalChanged);
@@ -767,7 +793,7 @@ async function connect(
       core = undefined;
     } else {
       if (control) confirmedScale = control.nano.bathScale;
-      if (job) pauseFlow("Connection lost", false);
+      if (job && !sleepRecovery()) pauseFlow("Connection lost", false);
       control?.cancel();
       control = undefined;
       ready = false;
@@ -822,8 +848,11 @@ async function connect(
       );
     if (
       d &&
-      interrupted &&
-      d.id !== (isProbe ? interrupted.probe : interrupted.nano)
+      (interrupted || job?.hold) &&
+      d.id !==
+        (isProbe
+          ? (interrupted ?? job?.hold?.data)?.probe
+          : (interrupted ?? job?.hold?.data)?.nano)
     )
       throw Error("Reconnect the original long cook devices.");
     if (isProbe && d) {
@@ -924,6 +953,16 @@ async function connect(
           attempt,
           bt.read,
           (signal) => manageProbe(d!, signal),
+          () =>
+            slowHold()
+              ? Math.min(
+                  4000,
+                  Math.max(
+                    2000,
+                    (job?.hold?.data.history?.period ?? 5000) - 500,
+                  ),
+                )
+              : 2000,
         );
       else sample(sim.sample());
       if (disconnected) return;
@@ -1341,6 +1380,38 @@ el("save").onclick = () => {
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 };
 pre.parentElement!.addEventListener("toggle", () => log("Diagnostics"));
+// Only unobserved screen-off intervals are eligible for probe-only credit.
+function captureSleep(c: Checkpoint, now: number, close = false) {
+  const start = c.sleepAt;
+  if (start === undefined) return;
+  if (now <= start) {
+    if (close) delete c.sleepAt;
+    return;
+  }
+  if (
+    now - start > 15000 ||
+    (close && (!c.slow || c.sleepWindows?.at(-1)?.[1] === start))
+  ) {
+    const windows = (c.sleepWindows ??= []);
+    const last = windows.at(-1);
+    if (last && start <= last[1]) last[1] = Math.max(last[1], now);
+    else windows.push([start, now]);
+    if (job?.hold?.data === c) job.hold.breakInterval(now);
+    c.sleepAt = now;
+  }
+  if (close) delete c.sleepAt;
+}
+function sleepRecovery() {
+  const clock = job?.hold;
+  if (
+    !clock?.data.slow ||
+    !(document.hidden || clock.waitingSince !== undefined)
+  )
+    return false;
+  clock.breakInterval(Date.now());
+  clock.status = "Waiting for fresh Nano readings";
+  return true;
+}
 document.onvisibilitychange = () => {
   if (document.hidden) {
     guide.interrupt("Page hidden.");
@@ -1348,9 +1419,31 @@ document.onvisibilitychange = () => {
       log("App Stop requested · page hidden");
       void stop();
     }
+    if (job?.hold) {
+      const c = job.hold.data;
+      job.hold.waitingSince = undefined;
+      c.sleepAt ??= Date.now();
+      ui.save("long", c);
+      if (c.slow) return;
+    }
     control?.cancel();
     if (job) pauseFlow("Page hidden", true);
-  } else void lock();
+  } else {
+    const c = job?.hold?.data ?? interrupted;
+    if (c?.sleepAt !== undefined) {
+      const now = Date.now();
+      captureSleep(c, now, !job?.hold);
+      if (job?.hold) {
+        c.sleepAt ??= now;
+        job.hold.waitingSince = now;
+        job.hold.breakInterval(now);
+        void poll();
+      }
+      ui.save("long", c);
+    }
+    void lock();
+    render();
+  }
 };
 window.onbeforeunload = (e) => {
   if (!mock && (since || busy || stopping || job)) e.preventDefault();
@@ -1523,6 +1616,7 @@ function logRow(state: string) {
     job?.hold?.data.hours,
     job?.hold ? (job.hold.data.estimated ?? 0) / 1000 : undefined,
     job?.hold?.estimate,
+    job?.hold ? (job.hold.data.probeOnly ?? 0) / 1000 : undefined,
   ]);
   sent = undefined;
   alerts = "";
@@ -1609,6 +1703,7 @@ function pauseFlow(reason: string, lower: boolean) {
   control?.cancel();
   trajectory([]);
   if (j.hold) {
+    if (reason !== "Page hidden") captureSleep(j.hold.data, Date.now(), true);
     interrupted = j.hold.data;
     pauseReason = reason;
     holdEvent(interrupted, reason + " · Monitoring paused", true);
@@ -2720,8 +2815,32 @@ function tickHold(clock: HoldClock, now: number) {
   const issue = guard(
     clock.invalidFor(now, !missing && !usable),
     0,
-    document.hidden,
+    document.hidden && !c.slow,
   );
+  if (c.slow && c.sleepAt !== undefined) {
+    captureSleep(c, now);
+    const waiting = clock.waitingSince;
+    if (
+      !control?.fault &&
+      !issue &&
+      (!ready ||
+        !control ||
+        water === undefined ||
+        now - bathAt > 15000 ||
+        (waiting !== undefined && bathAt < waiting))
+    ) {
+      if (document.hidden || (waiting !== undefined && now - waiting < 60000)) {
+        clock.status = "Waiting for fresh Nano readings";
+        return;
+      }
+      pauseFlow("Could not verify the Nano after screen sleep", false);
+      return;
+    }
+    if (!document.hidden) {
+      captureSleep(c, now, true);
+      clock.waitingSince = undefined;
+    }
+  }
   if (
     issue ||
     now - bathAt > 15000 ||
@@ -2742,6 +2861,7 @@ function tickHold(clock: HoldClock, now: number) {
     pauseFlow("Check motor and bath setpoint", false);
     return;
   }
+  if (c.slow && document.hidden) c.sleepAt = now;
   if (usable) anchorHold(clock);
   const events = clock.monitor(
     {
@@ -2807,7 +2927,7 @@ function startLong() {
         hours +
         " hours on T" +
         (pin + 1) +
-        "? Probe outages count as estimated time using the live bath. Set probe prediction if unused. The Nano will keep holding until stopped. Keep the phone powered and this page visible. Check the water and remove any Nano timer.",
+        "? Probe outages count as estimated time using the live bath. Set probe prediction if unused. The Nano will keep holding until stopped. Chrome may delay alerts during sleep. Check the water and remove any Nano timer.",
     )
   )
     return;
@@ -2830,6 +2950,8 @@ function startLong() {
     completed: false,
     events: [],
   };
+  data.slow = field("holdSlow").checked;
+  captureSleep(data, now, true);
   const j: Job = {
     cfg: { target: t, boost: 0, cooling: 0, cut: "cross-cut-shank" },
     set: t,
@@ -2865,16 +2987,31 @@ function startLong() {
   holdEvent(
     data,
     resume
-      ? "Monitoring resumed. Gap excluded."
+      ? "Monitoring resumed. Only recovered in-range intervals count toward the gap."
       : running
         ? "Monitoring running bath"
         : "Start requested",
   );
-  void lock();
+  if (data.slow) void wake?.release();
+  else void lock();
   if (!running) void write(j, true);
   render();
   field("longPanel").scrollIntoView({ block: "start" });
 }
+field("holdSlow").onchange = () => {
+  const c = job?.hold?.data ?? interrupted;
+  if (c) {
+    if (!field("holdSlow").checked && c.sleepAt !== undefined) {
+      captureSleep(c, Date.now(), true);
+      if (job?.hold) job.hold.waitingSince = undefined;
+    }
+    c.slow = field("holdSlow").checked;
+    ui.save("long", c);
+    if (job?.hold && c.slow) void wake?.release();
+    else void lock();
+  }
+  render();
+};
 field("holdStart").onclick = startLong;
 field("holdClear").onclick = () => {
   if (
@@ -2998,6 +3135,8 @@ function setupFlow() {
   if (!stopPending && !prior && !recover && saved && validCheckpoint(saved)) {
     if (saved.history && !validHistory(saved.history)) delete saved.history;
     interrupted = saved;
+    field("holdSlow").checked = !!saved.slow;
+    captureSleep(saved, Date.now(), true);
     pauseReason = "Monitoring interrupted by reload";
     saved.events.push(new Date().toLocaleString() + " · " + pauseReason);
     long.showLong(true);
@@ -3319,6 +3458,8 @@ setInterval(() => {
     water = undefined;
     badge(false, "Stale");
   }
+  if (slowHold() && (document.hidden || Math.floor(Date.now() / 1000) % 5))
+    return;
   render();
   plot(f, water, core, actual);
 }, 1000);
@@ -3333,4 +3474,10 @@ setInterval(() => {
     void wake.release();
   tick();
 }, 1000);
-setInterval(() => void poll(), mock ? 1000 : 5000);
+setInterval(
+  () => {
+    if (!mock && slowHold() && ready && Date.now() - bathAt < 8000) return;
+    void poll();
+  },
+  mock ? 1000 : 5000,
+);
