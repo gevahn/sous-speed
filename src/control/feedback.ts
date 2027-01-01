@@ -8,8 +8,7 @@ import {
   stepDown,
   type Phase,
 } from "./Planner";
-// Require both the handle and the same in-meat channel to warm. Never
-// choose or lock a sensor automatically based on this heuristic.
+// Only consider a warming handle together with the same warming core channel.
 export function earlyImmersion(
   initial: number[],
   current: number[],
@@ -31,8 +30,11 @@ export function earlyImmersion(
     Math.abs(bath - handle) <= 20 / 1.8
   );
 }
-export function session() {
+export function session(early = false) {
   return {
+    early,
+    bathPoints: [] as Point[],
+    heating: 1 / 108,
     history: [] as Reading[],
     points: [] as Point[],
     lastStep: 0,
@@ -72,6 +74,17 @@ export function update(
   const lagReference = tracking ? row.readback! : Infinity;
   state.points.push([t, core]);
   state.points = state.points.filter((p) => p[0] >= t - 120);
+  if (state.early) {
+    const at = row.bathTime ?? t;
+    if (!state.bathPoints.length || at > state.bathPoints.at(-1)![0]) {
+      state.bathPoints.push([at, row.bath]);
+      state.bathPoints = state.bathPoints.filter((p) => at - p[0] <= 90);
+      // The forecast defaults to 1°F/min. Don't assume a slower rise
+      // when a cold load briefly depresses the bath or the Nano throttles.
+      if (at - state.bathPoints[0][0] >= 20)
+        state.heating = Math.max(1 / 108, slope(state.bathPoints));
+    }
+  }
   const history = state.history;
   if (
     !history.length ||
@@ -88,9 +101,23 @@ export function update(
     if (!fit.good) state.bad = state.bad < 0 ? t : state.bad;
     else state.bad = -1;
     if (phase !== "Hold") {
-      const p = plan(fit, cfg, phase, set, state.rate, lagReference);
+      const p = plan(
+        fit,
+        cfg,
+        phase,
+        set,
+        state.rate,
+        lagReference,
+        state.heating,
+        state.early,
+      );
       state.rate = p.ramp;
       state.forecast = p;
+      if (method === "planner" && p.ceiling < set) {
+        set = p.ceiling;
+        state.lastStep = t;
+        if (set <= cfg.target) phase = "Hold";
+      }
       // A gradual descent cannot rescue a peak already above the limit.
       // Stop requesting extra heat instead of walking down by tiny steps.
       if (
@@ -103,15 +130,33 @@ export function update(
         return {
           phase: "Hold" as Phase,
           set: cfg.target,
-          issue: "Projected peak exceeds the cooking goal. Check cooling and the fan.",
+          issue:
+            "Projected peak exceeds the cooking goal. Check cooling and the fan.",
         };
       }
-      if (t >= 30 && method === "planner" && p.ride && phase === "Boost") {
+      if (
+        t >= 30 &&
+        method === "planner" &&
+        p.ride &&
+        phase === "Boost" &&
+        !(state.early && !fit.good && row.bath < cfg.target)
+      ) {
         phase = "Ride down";
         state.lastStep = t;
       }
     }
   }
+  if (
+    state.early &&
+    method === "planner" &&
+    core >= cfg.target &&
+    set > cfg.target
+  )
+    return {
+      phase: "Hold" as Phase,
+      set: cfg.target,
+      issue: "",
+    };
   if (!Number.isFinite(probe)) state.disagree = -1;
   const issue =
     phase === "Ride down" && row.bath - lagReference > 1 / 1.8

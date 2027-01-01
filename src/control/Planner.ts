@@ -19,6 +19,7 @@ export function forecast(
   top: number,
   hold: number,
   ramp: number,
+  heating = 1 / 108,
 ) {
   const modes = fit.modes.slice(),
     step = 30,
@@ -32,12 +33,16 @@ export function forecast(
   let bath = fit.bath,
     peak = fit.center,
     band = fit.depth(6.35),
-    arrival = 0;
+    arrival = 0,
+    upper = fit.center + fit.uncertainty;
   const path = [bath];
   const end = Math.min(21600, hold + (top - target) / ramp + fit.tau * 6);
   for (let t = step; t <= end; t += step) {
     const set = Math.max(target, top - ramp * Math.max(0, t - hold));
-    const next = Math.max(bath - ramp * step, Math.min(set, bath + step / 108));
+    const next = Math.max(
+      bath - ramp * step,
+      Math.min(set, bath + step * heating),
+    );
     let center = next,
       outer = next;
     for (let i = 0; i < modes.length; i++) {
@@ -48,11 +53,14 @@ export function forecast(
     bath = next;
     if (t <= 1800) path.push(bath);
     peak = Math.max(peak, center);
+    // Advance the fitted center's upper initial condition with the slowest mode.
+    upper = Math.max(upper, center + fit.uncertainty * Math.exp(-t / fit.tau));
     band = Math.max(band, outer);
     if (!arrival && center >= target - 1 / 1.8) arrival = t;
   }
   return {
     peak,
+    upper,
     band,
     arrival,
     path,
@@ -66,6 +74,8 @@ export function plan(
   prior: number,
   previousRamp = 0,
   lagReference: number | undefined = prior,
+  heating = 1 / 108,
+  early = false,
 ) {
   const maxRate =
     (Math.max(0.001, cfg.cooling) *
@@ -76,21 +86,63 @@ export function plan(
   const rate = Math.max(ramp, maxRate * 0.4);
   let low = 0,
     high = 5400;
-  const immediate = forecast(fit, cfg, prior, 0, rate);
-  if (phase === "Boost" && fit.good && immediate.ok) {
+  let ceiling = prior;
+  // While still heating, find a reachable turnaround rather than assuming
+  // the bath is already at the dial setting. Reserve one planning interval.
+  if (
+    early &&
+    fit.good &&
+    !lag &&
+    fit.bath < prior - 0.4 &&
+    prior > cfg.target
+  ) {
+    const feasible = (top: number) => {
+      const travel = Math.max(0, (top - fit.bath) / heating);
+      const p = forecast(fit, cfg, top, travel + 30, rate, heating);
+      return p.upper <= cfg.target + 0.5 / 1.8 && p.band <= evenLimit(cfg);
+    };
+    if (!feasible(prior)) {
+      let lo = Math.max(cfg.target, fit.bath),
+        hi = prior;
+      if (!feasible(lo)) ceiling = cfg.target;
+      else {
+        while (hi - lo > 0.05 / 1.8) {
+          const mid = (lo + hi) / 2;
+          if (feasible(mid)) lo = mid;
+          else hi = mid;
+        }
+        if (prior - lo >= 0.2 / 1.8 || lo === cfg.target) ceiling = lo;
+      }
+    }
+  }
+  const approach =
+    early &&
+    fit.good &&
+    phase === "Boost" &&
+    !lag &&
+    fit.bath < ceiling - 0.4 &&
+    ceiling > cfg.target
+      ? Math.max(0, (ceiling - fit.bath) / heating - 30)
+      : 0;
+  const immediate = forecast(fit, cfg, ceiling, approach, rate, heating);
+  if (!approach && phase === "Boost" && fit.good && immediate.ok) {
     while (high - low > 30) {
       const mid = Math.floor((low + high) / 60) * 30;
-      if (forecast(fit, cfg, prior, mid, rate).ok) low = mid;
+      if (forecast(fit, cfg, ceiling, mid, rate, heating).ok) low = mid;
       else high = mid;
     }
   }
-  const prediction = low ? forecast(fit, cfg, prior, low, rate) : immediate;
+  const prediction = low
+    ? forecast(fit, cfg, ceiling, low, rate, heating)
+    : immediate;
   return {
     ...prediction,
+    ceiling,
     ramp: rate,
     hold: low,
     lag,
-    ride: phase === "Ride down" || low === 0,
+    approach,
+    ride: phase === "Ride down" || (!approach && low === 0),
   };
 }
 export function stepDown(

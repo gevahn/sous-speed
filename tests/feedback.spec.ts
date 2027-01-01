@@ -328,16 +328,34 @@ test("live home guides connection and remembers the preferred tab", async ({
   await expect(page.locator("#start")).toBeVisible();
 });
 
-test("food added before preheat locks the channel and drops boost immediately", async ({
+test("food added before preheat locks the channel and keeps feedback active", async ({
   page,
 }) => {
   await open(page);
   await start(page);
   await expect(page.locator("#insert")).toContainText("Already in bath");
+  const initial = await page.innerText("#read");
+  await page.click("#channel2");
   await page.click("#insert");
-  await expect(page.locator("#phase")).toHaveText("Hold");
-  await expect(page.locator("#read")).toHaveText("131.0°F");
-  await page.clock.runFor(90000);
-  await expect(page.locator("#read")).toHaveText("131.0°F");
-  await expect(page.locator("#pinStatus")).toContainText("Locked T");
+  await expect(page.locator("#phase")).toHaveText("Boost");
+  await expect(page.locator("#read")).toHaveText(initial);
+  await expect(page.locator("#guide")).toContainText("Tracking during heat-up");
+  await page.clock.runFor(45000);
+  await expect(page.locator("#pinStatus")).toContainText("Locked T3");
+  await expect(page.locator("#profile")).toContainText("fit");
+});
+test("detects early immersion and locks the selected channel without a tap", async ({
+  page,
+}) => {
+  await page.clock.install();
+  await page.goto("/?mock=1&early=1");
+  await expect(page.locator("#ns")).toHaveText("Online");
+  await start(page);
+  await page.click("#channel2");
+  await page.clock.runFor(10000);
+  await expect(page.locator("#phase")).toHaveText("Preheat");
+  await page.clock.runFor(25000);
+  await expect(page.locator("#pinStatus")).toContainText("Locked T3");
+  await expect(page.locator("#phase")).toHaveText("Boost");
+  await expect(page.locator("#guide")).toContainText("Tracking during heat-up");
 });

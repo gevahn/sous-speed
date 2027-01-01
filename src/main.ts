@@ -85,7 +85,10 @@ function log(channel: string, b = new Uint8Array() as Uint8Array) {
   if (pre.parentElement!.hasAttribute("open"))
     pre.textContent = lines.slice(-60).reverse().join("\n");
 }
-const sim = simulator(log);
+const sim = simulator(
+  log,
+  mock && new URLSearchParams(location.search).has("early"),
+);
 const dialog = document.querySelector("dialog")!;
 let audio: AudioContext | undefined, wake: WakeLockSentinel | undefined;
 function warn(msg: string) {
@@ -1542,7 +1545,6 @@ type Job = {
   locked?: number;
   preferred?: number;
   preheatSensors?: number[];
-  early?: boolean;
   hold?: HoldClock;
 
   cal: string;
@@ -1696,6 +1698,7 @@ function logRow(state: string) {
     job?.cfg.cooling,
     job?.feedback.forecast?.peak,
     job?.feedback.forecast?.band,
+    job?.feedback.early ? job.feedback.heating * 108 : undefined,
   ]);
   sent = undefined;
   alerts = "";
@@ -2373,10 +2376,9 @@ function renderFlow() {
     !since ||
     water === undefined ||
     !j ||
-    (!j.early && water - j.set > 0.4);
+    water - j.set > 0.4;
   const early =
-    j?.stage === "Preheat" &&
-    (j.early || (water !== undefined && water < j.set - 0.4));
+    j?.stage === "Preheat" && water !== undefined && water < j.set - 0.4;
   if (early && !j.cal && hasChannel && latest)
     show(
       "insert",
@@ -2470,22 +2472,24 @@ function renderFlow() {
                 " before adding food."
               : "Preheating. Wait for the bath and probe."
           : early
-            ? j.early
-              ? "Probe warming during preheat. Boost cancelled. Confirm the core below."
-              : "Wait for the bath before adding food. If it’s already in, lock the core now to use the final target."
+            ? j.preheatSensors
+              ? "Already in the bath? Lock the core now. If we detect warming, we’ll lock it automatically."
+              : "Already in the bath? Lock the core now to start tracking during heat-up."
             : "Bath ready. Add food and confirm below."
         : j.stage === "Hold"
-          ? j.early && water !== undefined && water <= j.set + 0.6
-            ? "Tracking the core at the final bath setting."
-            : j.notice
-              ? "Check the Nano and the bath temperature."
-              : "Holding final setpoint. Turn off any fan and put the lid on."
-          : "Tracking core temperature.";
-    if (
-      water !== undefined &&
-      water > j.set + 0.6 &&
-      (j.stage !== "Preheat" || j.early)
-    )
+          ? j.notice
+            ? "Check the Nano and the bath temperature."
+            : "Holding final setpoint. Turn off any fan and put the lid on."
+          : j.feedback.early && water !== undefined && water < j.set - 0.4
+            ? "Tracking during heat-up. " +
+              (j.feedback.bathPoints.length >= 3
+                ? "Forecast rise " +
+                  scale.rate(j.feedback.heating * 108) +
+                  " · "
+                : "") +
+              "Adjusting the bath ceiling as the core warms."
+            : "Tracking core temperature.";
+    if (water !== undefined && water > j.set + 0.6 && j.stage !== "Preheat")
       guide +=
         " Add ice gradually, about " +
         Math.round(
@@ -2679,6 +2683,44 @@ function begin(cal = "", resume = false) {
   void write(j, !since);
   render();
 }
+function startTracking(j: Job, automatic: boolean) {
+  if (
+    j !== job ||
+    j.cal ||
+    j.hold ||
+    j.stage !== "Preheat" ||
+    !latest ||
+    latest.mode ||
+    !latest.prediction ||
+    !since ||
+    !ready ||
+    !control ||
+    control.fault ||
+    control.nano.needsScale ||
+    busy ||
+    stopping ||
+    document.hidden ||
+    water === undefined ||
+    Date.now() - bathAt > 15000 ||
+    water > j.set + 0.4
+  )
+    return false;
+  const index = j.preferred ?? latest.core;
+  if (latest.t[index] >= j.cfg.target || !lockCore(j, index)) return false;
+  j.feedback = session(automatic || water < j.set - 0.4);
+  j.stage = j.set > j.cfg.target ? "Boost" : "Hold";
+  trackingAt = Date.now();
+  if (automatic) {
+    alerts =
+      "Early immersion detected. Tracking T" +
+      (index + 1) +
+      " while the bath heats.";
+    navigator.vibrate?.(200);
+  }
+  logRow(automatic ? "Early immersion" : "Core locked");
+  render();
+  return true;
+}
 function tick() {
   const j = job;
   if (!j) return;
@@ -2767,8 +2809,6 @@ function tick() {
   }
   if (
     j.stage === "Preheat" &&
-    !j.early &&
-    j.set > j.cfg.target &&
     !busy &&
     !reading &&
     ready &&
@@ -2786,14 +2826,18 @@ function tick() {
       water,
     )
   ) {
-    j.early = true;
-    j.set = j.cfg.target;
-    j.notice = "Probe warming before core lock. Heating to final target only.";
-    alerts = j.notice;
-    logRow("Early immersion");
-    navigator.vibrate?.([300, 200, 300]);
-    void write(j);
-    return;
+    if (!startTracking(j, true)) {
+      j.preheatSensors = undefined;
+      if (j.set <= j.cfg.target) return;
+      // If placement or the core is already unsafe, do not leave boost on.
+      j.set = j.cfg.target;
+      j.notice =
+        "Could not lock the warming probe. Check placement. Final target only.";
+      alerts = j.notice;
+      logRow("Early immersion");
+      void write(j);
+      return;
+    }
   }
   if (
     j.stage === "Preheat" ||
@@ -3345,30 +3389,7 @@ function setupFlow() {
   };
   field("insert").onclick = () => {
     renderFlow();
-    if (
-      !document.hidden &&
-      job &&
-      !job.cal &&
-      job.stage === "Preheat" &&
-      !field("insert").disabled &&
-      latest &&
-      lockCore(job, job.preferred ?? latest.core)
-    ) {
-      const early =
-        !!job.early || (water !== undefined && water < job.set - 0.4);
-      const lower = early && job.set > job.cfg.target;
-      if (early) {
-        job.early = true;
-        job.set = job.cfg.target;
-        job.notice = "Early start · Final target only.";
-      }
-      job.stage = job.set > job.cfg.target ? "Boost" : "Hold";
-      trackingAt = Date.now();
-      logRow("Core locked");
-      render();
-      if (lower) void write(job);
-      else tick();
-    }
+    if (job && !field("insert").disabled && startTracking(job, false)) tick();
   };
   document.addEventListener("input", (e) => {
     if (e.target !== field("doneness")) renderFlow();

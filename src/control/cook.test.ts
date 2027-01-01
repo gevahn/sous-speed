@@ -1,3 +1,4 @@
+import { simulate } from "../sim/revision2";
 import { it, expect } from "vitest";
 import { coldest, CoreTracker } from "./core";
 import { probe } from "../protocol/probe";
@@ -204,4 +205,62 @@ it("requires the handle and same core sensor to warm together during preheat", (
     false,
   );
   expect(earlyImmersion(start, rising, -1, 51.5)).toBe(false);
+});
+
+it("replans the ceiling before the water reaches it and never reboosts", () => {
+  const scenario = {
+    inch: 1,
+    start: 6,
+    litres: 10,
+    loss: 310,
+    boost: 10,
+    load: 1,
+    variant: 0,
+  };
+  const options = {
+    initialBath: 50,
+    target: 56.67,
+    steak: true,
+    unit: "F" as const,
+  };
+  const settings: number[] = [];
+  let adapted = false;
+  const result = simulate(scenario, "planner", {
+    ...options,
+    trace(t, set, bath, center, phase, state) {
+      if (t === 120)
+        adapted =
+          phase === "Boost" &&
+          state.heating * 108 > 1 &&
+          bath < options.target &&
+          set > options.target &&
+          set < settings[0];
+      settings.push(set);
+    },
+  });
+  expect(adapted).toBe(true);
+  expect(settings.every((v, i) => !i || v <= settings[i - 1])).toBe(true);
+  expect(result.reason).toBe("");
+  expect(result.peak).toBeLessThan(options.target + 0.5 / 1.8);
+  expect(result.minutes!).toBeLessThan(
+    simulate(scenario, "constant", options).minutes!,
+  );
+});
+it("ignores reused Nano samples and ends early boost immediately at target", () => {
+  const state = session(true);
+  for (const time of [0, 10, 20, 30]) {
+    const core = time === 30 ? 55 : 25;
+    const result = update(
+      state,
+      { target: 55, boost: 10, cooling: 0.7 },
+      { time, bathTime: 0, bath: 50, t: Array(8).fill(core), locked: 0 },
+      "Boost",
+      60,
+      core,
+      undefined,
+      "planner",
+    );
+    if (time === 30) expect(result).toMatchObject({ phase: "Hold", set: 55 });
+  }
+  expect(state.bathPoints).toHaveLength(1);
 });

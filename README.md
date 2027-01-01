@@ -31,7 +31,7 @@ In **Cook**, choose the cut, center temperature, thickness and calibrated pot. M
 
 The **1½-inch steak · 10 L with fan** preset assumes an open, unsleeved tub and a fan running throughout. Keep the fan and cord clear of water. For a bath without a fan, choose **Custom**.
 
-With the Nano idle, tap **Start automatic**. Check the suggested sensor during preheat. When the bath is ready, add the food and tap **Food added · Lock T…**. If the food is already heating during preheat, tap **Already in bath** to lock the sensor and switch to the final setpoint. If the handle and meat warm together before confirmation, the app may cancel boost on its own. Confirm the core even if this happens. After 30 seconds without a valid core reading, control pauses. Resuming uses the final bath target only.
+With the Nano idle, tap **Start automatic**. Check the suggested sensor during preheat. When the bath is ready, add the food and tap **Food added · Lock T…**. If you add food early, tap **Already in bath**. When the handle and core warm together, the app can also detect insertion and lock the selected sensor automatically. Check the locked channel. During heat-up, the controller uses the measured bath rise and core readings to adjust how high to boost. After 30 seconds without a valid core reading, control pauses. Resuming uses the final bath target only.
 
 ## Long cook
 

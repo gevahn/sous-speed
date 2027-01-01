@@ -20,6 +20,7 @@ export type Options = {
   };
   tuning?: { capMinutes: number; rampFraction: number };
   measuredBath?: MeasuredBath;
+  initialBath?: number;
   target?: number;
   gap?: number;
   mode?: number;
@@ -81,7 +82,7 @@ export function simulate(
       (loss * (1 + 0.04 * (target - 60)) * 108) / 4184 / litres,
   };
   let set = method === "constant" ? target : cap(cfg),
-    bath = round(set),
+    bath = opts.initialBath ?? round(set),
     peak = start,
     band = start,
     arrival = 0,
@@ -94,7 +95,7 @@ export function simulate(
     at = 0,
     core = start,
     cut = -1;
-  const state = session();
+  const state = session(opts.initialBath !== undefined);
   let readings: number[] = [],
     poor = false;
   const gap = opts.gap ?? [0, 5, 30, 120][variant % 4],

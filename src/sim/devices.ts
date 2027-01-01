@@ -1,7 +1,8 @@
 import { Cmd, frame, integer } from "../protocol/nano";
 import type { Request, Log } from "../ble/link";
-export function simulator(log: Log) {
-  let water = 43,
+export function simulator(log: Log, early = false) {
+  let untilImmersion = early ? 15 : 0,
+    water = 43,
     core = 24,
     target = 550,
     running = false,
@@ -10,7 +11,8 @@ export function simulator(log: Log) {
     water += running
       ? Math.max(-0.08, Math.min(0.24, (target / 10 - water) * 0.05))
       : (21 - water) * 0.001;
-    core += (water - core) * 0.012;
+    if (running && untilImmersion) untilImmersion--;
+    if (!untilImmersion) core += (water - core) * 0.012;
     if (timer && Date.now() >= timer) {
       timer = 0;
       running = false;
@@ -20,12 +22,13 @@ export function simulator(log: Log) {
   function sample() {
     const b = new Uint8Array(30);
     const reading = reference === undefined ? core : reference ? 0 : water;
+    const handle = untilImmersion ? reading : water;
     let n = 0n;
     for (let i = 7; i >= 0; i--)
       n =
         n * 8192n +
         BigInt(
-          Math.round((20 + reading + (water - reading) * (i / 7) ** 3) * 20),
+          Math.round((20 + reading + (handle - reading) * (i / 7) ** 3) * 20),
         );
     for (let i = 8; i <= 20; i++) {
       b[i] = Number(n & 255n);
