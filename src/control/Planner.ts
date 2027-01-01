@@ -11,7 +11,8 @@ export const cap = (cfg: Setup) =>
     ),
   );
 export const evenLimit = (cfg: Setup) =>
-  cfg.target + (1 + (cfg.boost - 8) * 0.5) / 1.8;
+  cfg.target +
+  (cfg.boost <= 8 ? cfg.boost / 8 : 1 + (cfg.boost - 8) * 0.5) / 1.8;
 export function forecast(
   fit: Fit,
   cfg: Setup,

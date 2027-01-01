@@ -44,7 +44,12 @@ import {
   waterReminder,
   type Phase,
 } from "./control/Planner";
-import { session, update, type Feedback } from "./control/feedback";
+import {
+  earlyImmersion,
+  session,
+  update,
+  type Feedback,
+} from "./control/feedback";
 import { plot, trajectory } from "./ui/chart";
 
 import { hardware, type BenchKind } from "./calibration/hardware";
@@ -1536,6 +1541,8 @@ type Job = {
   lastStep: number;
   locked?: number;
   preferred?: number;
+  preheatSensors?: number[];
+  early?: boolean;
   hold?: HoldClock;
 
   cal: string;
@@ -1685,6 +1692,10 @@ function logRow(state: string) {
     job?.hold ? (job.hold.data.estimated ?? 0) / 1000 : undefined,
     job?.hold?.estimate,
     job?.hold ? (job.hold.data.probeOnly ?? 0) / 1000 : undefined,
+    job?.cfg.target,
+    job?.cfg.cooling,
+    job?.feedback.forecast?.peak,
+    job?.feedback.forecast?.band,
   ]);
   sent = undefined;
   alerts = "";
@@ -2224,17 +2235,21 @@ function renderFlow() {
   const fit = j?.feedback.fit;
   const boost = Number(field("boost").value);
   const balance =
-    boost === 8
-      ? "Most even"
-      : boost === 10
-        ? "Default"
-        : boost === 18
-          ? "Fastest"
-          : boost < 10
-            ? "More even"
-            : boost <= 12
-              ? "Balanced"
-              : "Faster";
+    boost === 0
+      ? "Constant"
+      : boost <= 4
+        ? "Gentle"
+        : boost === 8
+          ? "Moderate"
+          : boost === 10
+            ? "Default"
+            : boost === 18
+              ? "Fastest"
+              : boost < 10
+                ? "More even"
+                : boost <= 12
+                  ? "Balanced"
+                  : "Faster";
   const reference = mock && steak;
   const bath = reference ? undefined : ui.pots[pot];
   const paired =
@@ -2272,9 +2287,7 @@ function renderFlow() {
   show("balance", activeSlider ? balance : j?.cal ? "Calibrating" : "Constant");
   show(
     "outerGoal",
-    activeSlider && Number.isFinite(target)
-      ? scale.format(evenLimit(cfg))
-      : "—",
+    !j?.cal && Number.isFinite(target) ? scale.format(evenLimit(cfg)) : "—",
   );
   show(
     "bathCap",
@@ -2288,7 +2301,9 @@ function renderFlow() {
     "speed",
     j?.cal
       ? "Water calibration in progress."
-      : "Requested bath +" +
+      : !cfg.boost
+        ? "Constant bath at the center target. No boost or ramp."
+        : "Requested bath +" +
           scale.difference(cfg.boost / 1.8) +
           ". " +
           (cap(cfg) < requested - 1e-6
@@ -2358,7 +2373,15 @@ function renderFlow() {
     !since ||
     water === undefined ||
     !j ||
-    Math.abs(water - j.set) > 0.4;
+    (!j.early && water - j.set > 0.4);
+  const early =
+    j?.stage === "Preheat" &&
+    (j.early || (water !== undefined && water < j.set - 0.4));
+  if (early && !j.cal && hasChannel && latest)
+    show(
+      "insert",
+      "Already in bath · Lock T" + ((j.preferred ?? latest.core) + 1),
+    );
   for (const id of [
     "protein",
     "cut",
@@ -2379,7 +2402,7 @@ function renderFlow() {
     "target",
   ])
     field(id).disabled = !!j || blocked || !!pauseReason;
-  if (!activeSlider) field("boost").disabled = true;
+
   if (pot) field("litres").disabled = true;
   if (steak && !field("cook").hidden)
     for (const id of ["target", "minus", "plus", "litres", "thickness"])
@@ -2446,13 +2469,23 @@ function renderFlow() {
                 scale.format(j.set) +
                 " before adding food."
               : "Preheating. Wait for the bath and probe."
-          : "Bath ready. Add food and confirm below."
+          : early
+            ? j.early
+              ? "Probe warming during preheat. Boost cancelled. Confirm the core below."
+              : "Wait for the bath before adding food. If it’s already in, lock the core now to use the final target."
+            : "Bath ready. Add food and confirm below."
         : j.stage === "Hold"
-          ? j.notice
-            ? "Check the Nano and the bath temperature."
-            : "Holding final setpoint. Turn off any fan and put the lid on."
+          ? j.early && water !== undefined && water <= j.set + 0.6
+            ? "Tracking the core at the final bath setting."
+            : j.notice
+              ? "Check the Nano and the bath temperature."
+              : "Holding final setpoint. Turn off any fan and put the lid on."
           : "Tracking core temperature.";
-    if (water !== undefined && water > j.set + 0.6 && j.stage !== "Preheat")
+    if (
+      water !== undefined &&
+      water > j.set + 0.6 &&
+      (j.stage !== "Preheat" || j.early)
+    )
       guide +=
         " Add ice gradually, about " +
         Math.round(
@@ -2583,6 +2616,14 @@ function begin(cal = "", resume = false) {
     lastWrite: 0,
     lastStep: 0,
     stage: resume ? "Hold" : "Preheat",
+    preheatSensors:
+      !cal &&
+      !resume &&
+      latest &&
+      water !== undefined &&
+      latest.t[7] < water - 10
+        ? latest.t.slice()
+        : undefined,
     cal,
     feedback: session(),
     notice: "",
@@ -2722,6 +2763,36 @@ function tick() {
         void stop();
       }
     }
+    return;
+  }
+  if (
+    j.stage === "Preheat" &&
+    !j.early &&
+    j.set > j.cfg.target &&
+    !busy &&
+    !reading &&
+    ready &&
+    latest &&
+    water !== undefined &&
+    j.preheatSensors &&
+    tracker.usable &&
+    tracker.at === last &&
+    now - last < 10000 &&
+    !latest.mode &&
+    earlyImmersion(
+      j.preheatSensors,
+      latest.t,
+      j.preferred ?? latest.core,
+      water,
+    )
+  ) {
+    j.early = true;
+    j.set = j.cfg.target;
+    j.notice = "Probe warming before core lock. Heating to final target only.";
+    alerts = j.notice;
+    logRow("Early immersion");
+    navigator.vibrate?.([300, 200, 300]);
+    void write(j);
     return;
   }
   if (
@@ -3164,7 +3235,7 @@ function setupFlow() {
     savedRecipe.target >= 0 &&
     savedRecipe.target <= celsius(180) &&
     Number.isInteger(savedRecipe.boost) &&
-    savedRecipe.boost >= 8 &&
+    savedRecipe.boost >= 0 &&
     savedRecipe.boost <= 18
   ) {
     food.restore(savedRecipe.cut);
@@ -3190,7 +3261,7 @@ function setupFlow() {
     if (prior.calibration) resumeTarget = null;
     if (prior.cut) {
       food.restore(prior.cut);
-      field("boost").value = String(prior.boost || 10);
+      field("boost").value = String(prior.boost);
       if (prior.steak) {
         field("preset").value = "steak";
         field("thickness").value = "1.5";
@@ -3283,11 +3354,20 @@ function setupFlow() {
       latest &&
       lockCore(job, job.preferred ?? latest.core)
     ) {
-      job.stage = "Boost";
+      const early =
+        !!job.early || (water !== undefined && water < job.set - 0.4);
+      const lower = early && job.set > job.cfg.target;
+      if (early) {
+        job.early = true;
+        job.set = job.cfg.target;
+        job.notice = "Early start · Final target only.";
+      }
+      job.stage = job.set > job.cfg.target ? "Boost" : "Hold";
       trackingAt = Date.now();
       logRow("Core locked");
       render();
-      tick();
+      if (lower) void write(job);
+      else tick();
     }
   };
   document.addEventListener("input", (e) => {

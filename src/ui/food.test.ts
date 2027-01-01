@@ -38,3 +38,12 @@ it.each(cuts)("uses the $name diffusivity in the live estimator", (cut) => {
   if (cut.protein === "Chicken")
     expect(choices(cut).every((o) => o.f >= 165)).toBe(true);
 });
+
+it("extends the slider continuously from a constant bath through gentle boosts", () => {
+  const target = celsius(134);
+  for (let boost = 0; boost <= 8; boost++) {
+    const cfg = { boost, target, cooling: 1 };
+    expect(fahrenheit(cap(cfg))).toBeCloseTo(134 + boost);
+    expect(fahrenheit(evenLimit(cfg))).toBeCloseTo(134 + boost / 8);
+  }
+});

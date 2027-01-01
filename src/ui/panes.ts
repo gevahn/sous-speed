@@ -109,8 +109,8 @@ export function panes(mock: boolean) {
 <div id="cookTarget"></div><p id="cutTip"></p>
 <div id="tradeoff">
 <div class="row"><label for="boost">Speed &amp; evenness</label><b id="balance"></b></div>
-<input id="boost" type="range" min="8" max="18" step="1" value="10" aria-describedby="speed">
-<div class="row ends"><span>Most even</span><span>Fastest</span></div>
+<input id="boost" type="range" min="0" max="18" step="1" value="10" aria-describedby="speed">
+<div class="row ends"><span>Constant bath</span><span>Fastest</span></div>
 <div class="temperatures"><div>Center target<b id="centerTarget"></b></div><div>¼″ peak goal<b id="outerGoal"></b></div><div>Bath cap<b id="bathCap"></b></div></div>
 <section id="cookPreview" hidden aria-label="Cooking simulation">
 <div class="row"><strong id="previewTitle">Cook estimate</strong><small>Simulation</small></div>
@@ -509,7 +509,7 @@ export function panes(mock: boolean) {
       title,
       id: new Date().toISOString(),
       lines: [
-        "time,T1,T2,T3,T4,T5,T6,T7,T8,coreSensor,bath,sent,readback,state,alerts,suggested,probeEstimate,center,tauSeconds,fitRMSE,uncertainty,quarterInch,probeSeconds,cut,diffusivityMM2s,requestedBoostF,controlMode,reportedCoreSensor,meatCount,probeMode,predictionState,probeStatus,fitSource,fitGood,lockedCoreSensor,thicknessMM,verifiedSeconds,holdHours,estimatedSeconds,modeledCoreC,probeOnlySeconds",
+        "time,T1,T2,T3,T4,T5,T6,T7,T8,coreSensor,bath,sent,readback,state,alerts,suggested,probeEstimate,center,tauSeconds,fitRMSE,uncertainty,quarterInch,probeSeconds,cut,diffusivityMM2s,requestedBoostF,controlMode,reportedCoreSensor,meatCount,probeMode,predictionState,probeStatus,fitSource,fitGood,lockedCoreSensor,thicknessMM,verifiedSeconds,holdHours,estimatedSeconds,modeledCoreC,probeOnlySeconds,targetC,coolingFPerMin,projectedPeakC,projectedQuarterInchPeakC",
       ],
     };
     history.unshift(active);

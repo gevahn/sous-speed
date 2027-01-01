@@ -2,7 +2,7 @@ import { it, expect } from "vitest";
 import { coldest, CoreTracker } from "./core";
 import { probe } from "../protocol/probe";
 import { estimate, type Reading } from "./Estimator";
-import { session, update } from "./feedback";
+import { earlyImmersion, session, update } from "./feedback";
 import { guard } from "./Controller";
 
 it("chooses the coldest interior channel even when the firmware and exterior are colder candidates", () => {
@@ -128,7 +128,12 @@ it("gathers a warm fit before the first descent decision without issuing a false
       undefined,
       "planner",
     );
-    expect(r.issue).toBe("");
+    if (time < 30) expect(r.issue).toBe("");
+    else {
+      expect(r.issue).toContain("Projected peak");
+      expect(r.phase).toBe("Hold");
+      expect(r.set).toBe(cfg.target);
+    }
   }
   expect(s.fit?.source).toBe("warm");
   expect(s.fit?.good).toBe(true);
@@ -186,4 +191,17 @@ it("keeps a warm fit on the same sensor when a tip cools in air", () => {
   expect(fit.center).toBe(rows[4].t[4]);
   expect(fit.offset).toBe(4);
   expect(fit.tau).toBeCloseTo(340, 0);
+});
+
+it("requires the handle and same core sensor to warm together during preheat", () => {
+  const start = [7.9, 7.8, 7.7, 7.55, 8, 9.15, 11.05, 14.8];
+  const rising = [11, 11, 11, 10.55, 11, 13, 25, 43.05];
+  expect(earlyImmersion(start, rising, 3, 51.5)).toBe(true);
+  expect(earlyImmersion(start, [...rising.slice(0, 7), 22], 3, 51.5)).toBe(
+    false,
+  );
+  expect(earlyImmersion(start, [...start.slice(0, 7), 43], 3, 51.5)).toBe(
+    false,
+  );
+  expect(earlyImmersion(start, rising, -1, 51.5)).toBe(false);
 });

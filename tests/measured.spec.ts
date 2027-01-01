@@ -15,7 +15,7 @@ test("measured fan-off bath comparison replays the model without hardware", asyn
     "50% of the measured fan-off rate",
   );
   await expect(page.locator("#fallback")).toContainText(
-    "hotter than requested",
+    "Projected peak exceeds the cooking goal",
   );
   await expect(page.locator("#peak")).toHaveText("131.59°F");
   await page.selectOption("#lossScale", "1");

@@ -1,6 +1,36 @@
 import { slope, type Point, type Setup } from "./Controller";
 import { estimate, sampleInterval, type Fit, type Reading } from "./Estimator";
-import { cap, plan, qualityIssue, stepDown, type Phase } from "./Planner";
+import {
+  cap,
+  evenLimit,
+  plan,
+  qualityIssue,
+  stepDown,
+  type Phase,
+} from "./Planner";
+// Require both the handle and the same in-meat channel to warm. Never
+// choose or lock a sensor automatically based on this heuristic.
+export function earlyImmersion(
+  initial: number[],
+  current: number[],
+  index: number,
+  bath: number,
+) {
+  const core = current[index],
+    handle = current[7];
+  return (
+    Number.isInteger(index) &&
+    index >= 0 &&
+    index < 6 &&
+    [initial[index], initial[7], core, handle, bath].every(
+      (v) => Number.isFinite(v) && v >= -20 && v <= 100,
+    ) &&
+    core - initial[index] >= 5 / 1.8 &&
+    handle - initial[7] >= 20 / 1.8 &&
+    handle - core >= 15 / 1.8 &&
+    Math.abs(bath - handle) <= 20 / 1.8
+  );
+}
 export function session() {
   return {
     history: [] as Reading[],
@@ -61,6 +91,21 @@ export function update(
       const p = plan(fit, cfg, phase, set, state.rate, lagReference);
       state.rate = p.ramp;
       state.forecast = p;
+      // A gradual descent cannot rescue a peak already above the limit.
+      // Stop requesting extra heat instead of walking down by tiny steps.
+      if (
+        method === "planner" &&
+        fit.good &&
+        !p.lag &&
+        !p.ok &&
+        (p.peak > cfg.target + 0.5 / 1.8 || p.band > evenLimit(cfg))
+      ) {
+        return {
+          phase: "Hold" as Phase,
+          set: cfg.target,
+          issue: "Projected peak exceeds the cooking goal. Check cooling and the fan.",
+        };
+      }
       if (t >= 30 && method === "planner" && p.ride && phase === "Boost") {
         phase = "Ride down";
         state.lastStep = t;

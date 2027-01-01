@@ -27,11 +27,11 @@ Two one-time checks in **Calibration** get you ready for automatic control.
 1. **Guided hardware test** checks the probe in ice and warm water, tests both connections for an hour and walks through setpoint changes, the timer and a downward ramp around 140°F. The final check involves closing the tab and stopping the Nano by hand. Use **Already done · Skip** to record a previous observation for the same devices.
 2. **Pot cooldown** needs just the idle, verified Nano. Check the volume, lid, sleeve and fan settings. The app heats to 145°F, lowers the setpoint to 120°F, measures the drop to 125°F, saves the curve and requests a stop. Repeat when your setup changes.
 
-In **Cook**, choose the cut, center temperature, thickness and calibrated pot. Moving **Speed & evenness** toward speed allows a hotter bath and a warmer outer layer. The center target stays the same. [Preview the tradeoff](https://darkcorners.dev/sous-speed/?mock=1&preview=1).
+In **Cook**, choose the cut, center temperature, thickness and calibrated pot. Move **Speed & evenness** all the way left for a constant bath. A gentle boost of +4°F caps a 134°F cook at 138°F or lower. Moving toward speed allows a hotter bath and a warmer outer layer. The center target stays the same. [Preview the tradeoff](https://darkcorners.dev/sous-speed/?mock=1&preview=1).
 
 The **1½-inch steak · 10 L with fan** preset assumes an open, unsleeved tub and a fan running throughout. Keep the fan and cord clear of water. For a bath without a fan, choose **Custom**.
 
-With the Nano idle, tap **Start automatic**. Check the suggested sensor during preheat. When the bath is ready, add the food and tap **Food added · Lock T…**. After 30 seconds without a valid core reading, control pauses. Resuming uses the final bath target only.
+With the Nano idle, tap **Start automatic**. Check the suggested sensor during preheat. When the bath is ready, add the food and tap **Food added · Lock T…**. If the food is already heating during preheat, tap **Already in bath** to lock the sensor and switch to the final setpoint. If the handle and meat warm together before confirmation, the app may cancel boost on its own. Confirm the core even if this happens. After 30 seconds without a valid core reading, control pauses. Resuming uses the final bath target only.
 
 ## Long cook
 

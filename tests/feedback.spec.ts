@@ -327,3 +327,17 @@ test("live home guides connection and remembers the preferred tab", async ({
   await page.reload();
   await expect(page.locator("#start")).toBeVisible();
 });
+
+test("food added before preheat locks the channel and drops boost immediately", async ({
+  page,
+}) => {
+  await open(page);
+  await start(page);
+  await expect(page.locator("#insert")).toContainText("Already in bath");
+  await page.click("#insert");
+  await expect(page.locator("#phase")).toHaveText("Hold");
+  await expect(page.locator("#read")).toHaveText("131.0°F");
+  await page.clock.runFor(90000);
+  await expect(page.locator("#read")).toHaveText("131.0°F");
+  await expect(page.locator("#pinStatus")).toContainText("Locked T");
+});

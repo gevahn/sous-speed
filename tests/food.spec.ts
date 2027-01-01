@@ -13,7 +13,10 @@ test("cut and center doneness are independent of slider and display units", asyn
   await page.selectOption("#doneness", "140");
   await expect(target).toHaveValue("140.0");
   await page.locator("#boost").press("Home");
-  await expect(page.locator("#outerGoal")).toHaveText("141.0°F");
+  await expect(page.locator("#outerGoal")).toHaveText("140.0°F");
+  await expect(page.locator("#bathCap")).toHaveText("140.0°F");
+  await page.locator("#boost").press("ArrowRight");
+  await expect(page.locator("#bathCap")).toHaveText("141.0°F");
   await page.locator("#boost").press("End");
   await expect(page.locator("#outerGoal")).toHaveText("146.0°F");
   await expect(target).toHaveValue("140.0");
@@ -52,7 +55,7 @@ test("fan preset keeps its tuned limits when changing speed", async ({
 }) => {
   await page.selectOption("#preset", "steak");
   await page.locator("#boost").press("Home");
-  await expect(page.locator("#bathCap")).toHaveText("138.0°F");
+  await expect(page.locator("#bathCap")).toHaveText("130.0°F");
   await page.locator("#boost").press("End");
   await expect(page.locator("#bathCap")).toHaveText("138.5°F");
   await expect(page.locator("#centerTarget")).toHaveText("130.0°F");
